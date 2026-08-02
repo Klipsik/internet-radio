@@ -3,6 +3,7 @@ import { RadioSource } from './RadioSource.js';
 import { fetchAmgTrackMetadata } from '../services/amgService.js';
 
 /**
+ * @deprecated legacy AMG WordPress API. Каталог и метаданные через volna.top (parse_amg_stations + WebSocket).
  * Источник AMG Radio (volna.top)
  */
 export class AmgSource extends RadioSource {
@@ -28,14 +29,16 @@ export class AmgSource extends RadioSource {
   }
 
   async getTrackMetadata(station) {
-    if (!station.station_slug) return null;
+    const slug = station.meta_key || station.station_slug;
+    if (!slug) return null;
     return await fetchAmgTrackMetadata(station, 'l');
   }
 
   ownsStation(station) {
-    return station.source === 'amg' ||
-           station.id?.startsWith('amg_') ||
-           !!station.station_slug;
+    return station.source === 'amg'
+      || station.id?.startsWith('amg_')
+      || !!station.meta_key
+      || !!station.station_slug;
   }
 }
 

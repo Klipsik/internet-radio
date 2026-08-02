@@ -16,6 +16,13 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct StationStreamPref {
+    format_id: String,
+    #[serde(default)]
+    region_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AppSettings {
     volume: u8,
@@ -28,6 +35,8 @@ struct AppSettings {
     last_track_cover: Option<String>,
     last_track_video_url: Option<String>,
     streaming_mode: String,
+    #[serde(default)]
+    stream_preferences: HashMap<String, StationStreamPref>,
     window_width: Option<f64>,
     window_height: Option<f64>,
     #[serde(default = "default_true")]
@@ -53,6 +62,7 @@ impl Default for AppSettings {
             last_track_cover: None,
             last_track_video_url: None,
             streaming_mode: "mp3".to_string(),
+            stream_preferences: HashMap::new(),
             window_width: None,
             window_height: None,
             show_notifications: true,
@@ -353,6 +363,40 @@ async fn set_streaming_mode(mode: String, state: tauri::State<'_, AppState>) -> 
     }
     let mut settings = state.settings.write().await;
     settings.streaming_mode = mode;
+    settings
+        .save()
+        .map_err(|e| format!("Ошибка сохранения: {}", e))?;
+    Ok(())
+}
+
+/// Получить предпочтения потоков по станциям
+#[tauri::command]
+async fn get_stream_preferences(
+    state: tauri::State<'_, AppState>,
+) -> Result<HashMap<String, StationStreamPref>, String> {
+    let settings = state.settings.read().await;
+    Ok(settings.stream_preferences.clone())
+}
+
+/// Сохранить предпочтение потока для станции
+#[tauri::command]
+async fn set_stream_preference(
+    station_id: String,
+    format_id: String,
+    region_id: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    if format_id.trim().is_empty() {
+        return Err("format_id не может быть пустым".to_string());
+    }
+    let mut settings = state.settings.write().await;
+    settings.stream_preferences.insert(
+        station_id,
+        StationStreamPref {
+            format_id,
+            region_id,
+        },
+    );
     settings
         .save()
         .map_err(|e| format!("Ошибка сохранения: {}", e))?;
@@ -791,6 +835,8 @@ pub fn run() {
             save_settings,
             set_volume,
             set_streaming_mode,
+            get_stream_preferences,
+            set_stream_preference,
             save_window_size,
             set_last_station,
             show_track_notification,

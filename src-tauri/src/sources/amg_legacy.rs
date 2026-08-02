@@ -1,13 +1,16 @@
+//! Legacy AMG источник (WordPress API ru.volna.top). Не используется при AMG_USE_VOLNA.
+
 use super::RadioSourceTrait;
 use crate::models::RadioStation;
 use async_trait::async_trait;
 
-/// Источник AMG Radio (volna.top)
-pub struct AmgSource {
+/// Legacy источник AMG Radio (WordPress REST API)
+#[allow(dead_code)]
+pub struct AmgLegacySource {
     client: reqwest::Client,
 }
 
-impl AmgSource {
+impl AmgLegacySource {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
@@ -124,14 +127,14 @@ impl AmgSource {
     }
 }
 
-impl Default for AmgSource {
+impl Default for AmgLegacySource {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[async_trait]
-impl RadioSourceTrait for AmgSource {
+impl RadioSourceTrait for AmgLegacySource {
     async fn fetch_stations(
         &self,
     ) -> Result<Vec<RadioStation>, Box<dyn std::error::Error + Send + Sync>> {

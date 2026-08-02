@@ -2,6 +2,31 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { fetchAmgTrackMetadata } from './services/amgService.js';
+import { volnaWS } from './services/volnaWebSocketService.js';
+import {
+  applyVolnaStreamsToStation,
+  getAmgStationKey,
+  isAmgStation,
+  mapVolnaWsDataToMetadata
+} from './services/volnaMetadataMapper.js';
+import {
+  applyLegacyStreamFields,
+  resolveActiveStream
+} from './services/volnaStreamParser.js';
+import {
+  destroyHlsPlayer,
+  pauseStreamPlayback,
+  playStream,
+  resumeStreamPlayback
+} from './services/streamPlayback.js';
+import { getStreamNowMs } from './services/streamClock.js';
+import {
+  cancelPendingTrackDisplay,
+  scheduleTrackDisplaySync
+} from './services/trackDisplaySync.js';
+
+/** @type {'volna' | 'legacy'} */
+const AMG_BACKEND = 'volna';
 
 let currentStation = null;
 let audio = null;
@@ -252,17 +277,7 @@ function rehydrateFavorites() {
 
 function isAmgCacheValid(list) {
   if (!Array.isArray(list) || list.length === 0) return false;
-  const hasRusrock = list.some(station => {
-    const slug = normalizeMetaKey(station.station_slug || station.meta_key || '');
-    const name = (station.name || '').toLowerCase();
-    return slug === 'rusrock' || name.includes('русский рок');
-  });
-  const hasRockfm = list.some(station => {
-    const slug = normalizeMetaKey(station.station_slug || station.meta_key || '');
-    const name = (station.name || '').toLowerCase();
-    return slug === 'rockfm' || name.includes('rock fm');
-  });
-  return hasRusrock && !hasRockfm;
+  return list.some(station => station.catalog_version === 4);
 }
 
 function migrateFavorites(settings) {
@@ -272,9 +287,12 @@ function migrateFavorites(settings) {
   if (saved.length === 0) return false;
   const stationsByStream = new Map();
   const stationsByName = new Map();
+  const stationsByMetaKey = new Map();
   stationById.forEach(station => {
     if (station.stream_url) stationsByStream.set(station.stream_url, station);
     if (station.name) stationsByName.set(station.name.toLowerCase(), station);
+    const metaKey = getAmgStationKey(station);
+    if (metaKey) stationsByMetaKey.set(metaKey, station);
   });
 
   const migrated = [];
@@ -283,7 +301,8 @@ function migrateFavorites(settings) {
   for (const station of saved) {
     const byStream = station.stream_url && stationsByStream.get(station.stream_url);
     const byName = station.name && stationsByName.get(station.name.toLowerCase());
-    const resolved = byStream || byName || station;
+    const byMetaKey = getAmgStationKey(station) && stationsByMetaKey.get(getAmgStationKey(station));
+    const resolved = byStream || byMetaKey || byName || station;
     if (resolved.id !== station.id) {
       changed = true;
     }
@@ -321,7 +340,11 @@ let hasAutoPlayedLastStation = false;
 const appWindow = getCurrentWindow();
 let initOverlayVisible = true;
 const stationRefreshState = new Map();
-let streamingMode = 'mp3'; // 'mp3' или 'hls'
+/** @deprecated глобальный fallback для станций без per-station pref */
+let legacyStreamingMode = 'mp3';
+/** @type {Map<string, { format_id: string, region_id?: string|null }>} */
+const streamPreferences = new Map();
+let activeStreamFormatId = null;
 
 function updateWindowTitle(stationName) {
   const title = stationName || 'Интырнэт Радиво';
@@ -356,20 +379,23 @@ function scheduleStationsRefresh(sourceType, sourceInstance) {
   }, 0);
 }
 
-function resetAudio() {
-  // Останавливаем и очищаем HLS плеер
-  if (hlsPlayer) {
-    try {
-      hlsPlayer.destroy();
-    } catch (e) {
-      console.error('Ошибка при уничтожении HLS плеера:', e);
-    }
-    hlsPlayer = null;
+function pauseBackgroundVideo() {
+  const videoEl = document.getElementById('currentVideo');
+  if (!videoEl || videoEl.paused) return;
+  try {
+    videoEl.pause();
+  } catch {
+    // ignore
   }
+}
+
+function resetAudio() {
+  hlsPlayer = destroyHlsPlayer(hlsPlayer);
 
   if (!audio) return;
   try {
     audio.pause();
+    delete audio.dataset.resumeSrc;
     audio.src = '';
     audio.load();
   } catch (e) {
@@ -390,13 +416,14 @@ function initMediaSession() {
 
   navigator.mediaSession.setActionHandler('play', () => {
     if (audio && currentStation) {
-      audio.play().catch(() => {});
+      resumeStreamPlayback({ audio, hlsPlayer });
     }
   });
 
   navigator.mediaSession.setActionHandler('pause', () => {
     if (audio) {
-      audio.pause();
+      pauseStreamPlayback({ audio, hlsPlayer });
+      pauseBackgroundVideo();
     }
   });
 }
@@ -494,15 +521,78 @@ function formatCountdown(ms) {
   return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 }
 
-function updateTimeLeftDisplay() {
+function updateLiveStatsDisplay() {
+  const listenersEl = document.getElementById('currentListeners');
   const timeEl = document.getElementById('currentTime');
   const metaSepEl = document.getElementById('currentMetaSep');
   const listenersText = currentTrackInfo.listeners ? `👥 ${currentTrackInfo.listeners}` : '';
   const timeText = currentTrackInfo.timeText || '';
+  if (listenersEl) listenersEl.textContent = listenersText;
   if (timeEl) timeEl.textContent = timeText ? `⏱ ${timeText}` : '';
   if (metaSepEl) {
     metaSepEl.style.display = listenersText && timeText ? 'inline' : 'none';
   }
+}
+
+function updatePlayerStationBar(station) {
+  const nameEl = document.getElementById('currentStationName');
+  const logoEl = document.getElementById('currentStationLogo');
+  const favEl = document.getElementById('currentStationFavorite');
+
+  if (!station) {
+    if (nameEl) {
+      nameEl.textContent = '';
+      nameEl.title = '';
+    }
+    if (logoEl) logoEl.style.display = 'none';
+    if (favEl) favEl.style.display = 'none';
+    return;
+  }
+
+  const name = station.name || '';
+  if (nameEl) {
+    nameEl.textContent = name;
+    nameEl.title = name;
+  }
+  if (logoEl) {
+    logoEl.style.display = 'block';
+    logoEl.src = station.logo && station.logo.length > 5
+      ? station.logo
+      : createFallbackSvg(name);
+    logoEl.alt = name;
+    logoEl.onerror = function onLogoError() {
+      this.onerror = null;
+      this.src = createFallbackSvg(name);
+    };
+  }
+  if (favEl) {
+    const isFavorite = favoriteStations.includes(station.id);
+    favEl.style.display = 'block';
+    favEl.textContent = isFavorite ? '❤️' : '🤍';
+    favEl.classList.toggle('favorited', isFavorite);
+    favEl.title = isFavorite ? 'Удалить из избранного' : 'Добавить в избранное';
+    favEl.onmouseenter = () => {
+      if (!favEl.classList.contains('favorited')) favEl.textContent = '❤️';
+    };
+    favEl.onmouseleave = () => {
+      if (!favEl.classList.contains('favorited')) favEl.textContent = '🤍';
+    };
+  }
+}
+
+window.toggleFavoriteFromPlayer = function() {
+  if (currentStation?.id) {
+    toggleFavorite(currentStation.id);
+  }
+};
+
+window.previewFavoriteHeart = function(button, hovered) {
+  if (!button || button.classList.contains('favorited')) return;
+  button.textContent = hovered ? '❤️' : '🤍';
+};
+
+function updateTimeLeftDisplay() {
+  updateLiveStatsDisplay();
 }
 
 function startTrackCountdown(stopAtMs) {
@@ -516,7 +606,8 @@ function startTrackCountdown(stopAtMs) {
     return;
   }
   const tick = () => {
-    const timeLeft = stopAtMs - Date.now();
+    const nowMs = getStreamNowMs() ?? Date.now();
+    const timeLeft = stopAtMs - nowMs;
     if (timeLeft <= 0) {
       currentTrackInfo.timeText = '00:00';
       updateTimeLeftDisplay();
@@ -531,7 +622,217 @@ function startTrackCountdown(stopAtMs) {
   trackCountdownTimer = setInterval(tick, 1000);
 }
 
+/**
+ * Сразу показать станцию и её обложку (до синхронизации трека с HLS).
+ * @param {object} station
+ * @param {{ withAnimation?: boolean, listeners?: number|null }} [options]
+ */
+function showStationPlaybackShell(station, options = {}) {
+  if (!station) return;
+
+  updatePlayerStationBar(station);
+
+  const cover = resolveCoverUrl(null, station);
+
+  const shellTrackInfo = {
+    title: station.name || 'Загрузка...',
+    artist: 'Прямой эфир',
+    cover,
+    station,
+    isPlaying: Boolean(audio && !audio.paused),
+    listeners: options.listeners ?? null,
+    timeText: '',
+    nextTitle: '',
+    nextArtist: '',
+    stopAtMs: null,
+    videoNow: '',
+    videoUrl: ''
+  };
+
+  updateCurrentTrackDisplay(shellTrackInfo, options.withAnimation ?? false);
+}
+
+async function applyVolnaTrackMetadata(data, station, options = {}) {
+  if (!data || !station) return;
+
+  const stationRef = stationById.get(station.id) || station;
+  applyVolnaStreamsToStation(stationRef, data);
+  if (stationRef !== station) {
+    applyVolnaStreamsToStation(station, data);
+  }
+
+  const metadata = mapVolnaWsDataToMetadata(data, stationRef);
+  if (!metadata) return;
+
+  if (metadata.artworkUrl) {
+    stationRef.artwork_url = metadata.artworkUrl;
+    if (!metadata.cover || metadata.cover === stationRef.logo) {
+      stationRef.logo = metadata.artworkUrl;
+    }
+  }
+
+  const trackInfo = {
+    title: metadata.title,
+    artist: metadata.artist,
+    cover: metadata.cover,
+    station: stationRef,
+    isPlaying: audio && !audio.paused,
+    listeners: metadata.listeners,
+    timeText: '',
+    nextTitle: metadata.nextTitle,
+    nextArtist: metadata.nextArtist,
+    stopAtMs: metadata.stopAtMs,
+    videoNow: metadata.videoNow,
+    videoUrl: metadata.videoUrl
+  };
+
+  const newTrackKey = `${trackInfo.artist} - ${trackInfo.title}`.trim();
+  const oldTrackKey = `${currentTrackInfo.artist} - ${currentTrackInfo.title}`.trim();
+  const withAnimation = options.withAnimation || (newTrackKey && newTrackKey !== oldTrackKey);
+
+  const finishTrackUpdate = async () => {
+    updateCurrentTrackDisplay(trackInfo, withAnimation);
+    startTrackCountdown(metadata.stopAtMs);
+    if (currentStation?.id === stationRef.id) {
+      updateStreamSelectorUI(stationRef, activeStreamFormatId);
+      await persistLastStation(stationRef, metadata);
+    }
+  };
+
+  const isNewStation = stationRef.id !== currentTrackInfo.station?.id;
+
+  scheduleTrackDisplaySync({
+    startAtMs: metadata.startAtMs,
+    immediatePreview: () => {
+      if (options.isStationStart) {
+        if (metadata.listeners != null) {
+          currentTrackInfo.listeners = metadata.listeners;
+          updateLiveStatsDisplay();
+        }
+        return;
+      }
+      if (isNewStation) {
+        showStationPlaybackShell(stationRef, {
+          withAnimation: Boolean(options.withAnimation),
+          listeners: metadata.listeners ?? null
+        });
+      } else if (metadata.listeners != null) {
+        currentTrackInfo.listeners = metadata.listeners;
+        updateLiveStatsDisplay();
+      }
+    },
+    apply: finishTrackUpdate
+  });
+}
+
+function initVolnaWebSocket() {
+  if (AMG_BACKEND !== 'volna') return;
+
+  volnaWS.on('trackUpdate', async (message) => {
+    if (!currentStation) return;
+    const key = getAmgStationKey(currentStation);
+    if (!key || message.station !== key) return;
+    await applyVolnaTrackMetadata(message.data, currentStation);
+  });
+
+  volnaWS.on('listeners', (message) => {
+    if (!currentStation) return;
+    const key = getAmgStationKey(currentStation);
+    if (!key || message.station !== key) return;
+    currentTrackInfo.listeners = message.listeners ?? currentTrackInfo.listeners;
+    updateTimeLeftDisplay();
+  });
+}
+
+function getStationStreamPref(stationId) {
+  if (streamPreferences.has(stationId)) {
+    return {
+      format_id: streamPreferences.get(stationId).format_id,
+      region_id: null
+    };
+  }
+  return {
+    format_id: legacyStreamingMode === 'hls' ? 'hls' : 'mp3',
+    region_id: null
+  };
+}
+
+async function loadStreamPreferencesFromSettings() {
+  try {
+    const prefs = await invoke('get_stream_preferences');
+    streamPreferences.clear();
+    Object.entries(prefs || {}).forEach(([stationId, pref]) => {
+      if (pref?.format_id) {
+        streamPreferences.set(stationId, {
+          format_id: pref.format_id,
+          region_id: null
+        });
+      }
+    });
+  } catch (error) {
+    console.warn('Не удалось загрузить stream_preferences:', error);
+  }
+}
+
+async function saveStreamPreference(stationId, formatId) {
+  const pref = {
+    format_id: formatId,
+    region_id: null
+  };
+  streamPreferences.set(stationId, pref);
+  try {
+    await invoke('set_stream_preference', {
+      stationId,
+      formatId,
+      regionId: null
+    });
+  } catch (error) {
+    console.error('Ошибка сохранения stream_preference:', error);
+  }
+}
+
+function updateStreamSelectorUI(station, formatId) {
+  const selectorEl = document.getElementById('streamSelector');
+  const controlsEl = document.getElementById('streamControls');
+  if (!selectorEl) return;
+
+  const isAmg = station && isAmgStation(station);
+  const streamOptions = station?.streamOptions || [];
+  const showFormats = isAmg && streamOptions.length > 1;
+
+  if (!showFormats) {
+    selectorEl.classList.remove('visible');
+    selectorEl.innerHTML = '';
+    if (controlsEl) controlsEl.classList.remove('visible');
+    return;
+  }
+
+  if (controlsEl) controlsEl.classList.add('visible');
+  selectorEl.classList.add('visible');
+  selectorEl.innerHTML = streamOptions.map((option) => {
+    const activeClass = option.id === formatId ? ' active' : '';
+    return `<button type="button" class="stream-chip${activeClass}" data-format-id="${option.id}" onclick="selectStreamFormat('${option.id}')">${option.label}</button>`;
+  }).join('');
+}
+
+window.selectStreamFormat = async function(formatId) {
+  if (!currentStation || !formatId) return;
+  await saveStreamPreference(currentStation.id, formatId);
+  const index = stations.findIndex((item) => item.id === currentStation.id);
+  if (index >= 0) {
+    await playStation(index);
+  }
+};
+
 function scheduleMetadataPoll(stopAtMs) {
+  if (
+    AMG_BACKEND === 'volna'
+    && currentStation
+    && isAmgStation(currentStation)
+    && volnaWS.isConnected()
+  ) {
+    return;
+  }
   if (metadataPollTimeout) {
     clearTimeout(metadataPollTimeout);
     metadataPollTimeout = null;
@@ -572,7 +873,19 @@ async function loadStations() {
       invoke('get_stations'),
       new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 5000))
     ]).catch(() => []);
+
+    const amgCached = (stations || []).filter(s => s.id?.startsWith('amg_'));
+    if (amgCached.length > 0 && !isAmgCacheValid(amgCached)) {
+      try {
+        await invoke('fetch_stations', { source: 'amg' });
+        stations = await invoke('get_stations');
+      } catch (refreshError) {
+        console.warn('Не удалось обновить кэш AMG:', refreshError);
+      }
+    }
+
     indexStations(stations);
+    seedSearchCachesFromStations(stations);
 
     if (stations && stations.length > 0) {
       await loadSettings();
@@ -583,6 +896,7 @@ async function loadStations() {
         try {
           stations = await invoke('get_stations');
           indexStations(stations);
+          seedSearchCachesFromStations(stations);
           if (stations && stations.length > 0) {
             await loadSettings();
             renderStations();
@@ -616,6 +930,7 @@ window.refreshStations = async function() {
 
     stations = await invoke('refresh_stations');
     indexStations(stations);
+    seedSearchCachesFromStations(stations);
     await loadSettings();
     renderStations();
   } catch (error) {
@@ -666,6 +981,75 @@ window.createFallbackSvg = function(name) {
   return 'data:image/svg+xml,' + encodeURIComponent(svg);
 };
 
+function resolveCoverUrl(cover, station) {
+  for (const url of [cover, station?.artwork_url, station?.logo]) {
+    if (typeof url === 'string' && url.length > 5) return url;
+  }
+  return createFallbackSvg(station?.name || 'Radio');
+}
+
+function resetTrackSquareAnimation(square) {
+  if (!square) return;
+  square.classList.remove('bounce-in', 'bounce-out', 'track-change');
+  square.style.opacity = '';
+}
+
+function updateTrackPlayingState(isPlaying) {
+  if (!currentTrackInfo.station) return;
+  currentTrackInfo.isPlaying = isPlaying;
+  const equaliser = document.getElementById('equaliser');
+  if (equaliser) {
+    equaliser.style.display = isPlaying ? 'flex' : 'none';
+  }
+  updateMediaSessionMetadata(currentTrackInfo);
+}
+
+function getStationsCacheForTab(tab) {
+  if (tab === 'ru101') return ru101StationsCache;
+  if (tab === 'amg') return amgStationsCache;
+  return [];
+}
+
+function updateStationsCacheForTab(tab, list) {
+  if (tab === 'ru101') {
+    ru101StationsCache = [...list];
+    ru101LastUpdate = Date.now();
+  } else if (tab === 'amg') {
+    amgStationsCache = [...list];
+  }
+}
+
+function seedSearchCachesFromStations(list) {
+  const amgList = (list || []).filter((station) => station.id?.startsWith('amg_'));
+  const ru101List = (list || []).filter((station) =>
+    station.id?.startsWith('ru101_') || station.source === 'ru101'
+  );
+  if (amgList.length > 0) updateStationsCacheForTab('amg', amgList);
+  if (ru101List.length > 0) updateStationsCacheForTab('ru101', ru101List);
+}
+
+function stationMatchesSearchQuery(station, query, tab) {
+  if (!query || !station) return true;
+  const q = query.toLowerCase().trim();
+  if (!q) return true;
+
+  const parts = [
+    station.name,
+    station.search_aliases,
+    station.meta_key,
+    station.station_slug,
+    station.category,
+    station.fm_frequency,
+    station.site_slug,
+    station.id?.startsWith('amg_') ? station.id.slice(4) : station.id
+  ];
+
+  return parts.some((value) => {
+    if (!value || typeof value !== 'string') return false;
+    return value.toLowerCase().includes(q);
+  });
+}
+
 // Отрисовка станций
 function renderStations() {
   const list = document.getElementById('stationsList');
@@ -683,36 +1067,32 @@ function renderStations() {
     // Показываем станции из текущего источника
     stationsToRender = stations;
 
-    // Для 101.ru сохраняем в кэш если есть станции
     if (currentTab === 'ru101' && stations.length > 0) {
-      ru101StationsCache = [...stations];
-      ru101LastUpdate = Date.now();
+      updateStationsCacheForTab('ru101', stations);
+    }
+    if (currentTab === 'amg' && stations.length > 0) {
+      updateStationsCacheForTab('amg', stations);
     }
   }
 
-  // Фильтрация по поисковому запросу (для 101.ru)
-  // Используем кэш если основной массив пуст
-  if (currentTab === 'ru101' && stationsToRender.length === 0 && ru101StationsCache.length > 0) {
-    stationsToRender = ru101StationsCache;
+  const tabCache = getStationsCacheForTab(currentTab);
+  if (SEARCHABLE_TABS.includes(currentTab) && stationsToRender.length === 0 && tabCache.length > 0) {
+    stationsToRender = tabCache;
   }
 
-  // Для 101.ru используем кэш как источник для подсчёта
-  const totalStations = currentTab === 'ru101' && ru101StationsCache.length > 0
-    ? ru101StationsCache.length
+  const totalStations = SEARCHABLE_TABS.includes(currentTab) && tabCache.length > 0
+    ? tabCache.length
     : stationsToRender.length;
 
-  if (searchQuery && currentTab === 'ru101') {
-    const query = searchQuery.toLowerCase().trim();
-    // Фильтруем по кэшу для стабильности
-    const sourceForFilter = ru101StationsCache.length > 0 ? ru101StationsCache : stationsToRender;
-    stationsToRender = sourceForFilter.filter(s =>
-      s.name?.toLowerCase().includes(query)
+  if (searchQuery && SEARCHABLE_TABS.includes(currentTab)) {
+    const sourceForFilter = tabCache.length > 0 ? tabCache : stationsToRender;
+    stationsToRender = sourceForFilter.filter((station) =>
+      stationMatchesSearchQuery(station, searchQuery, currentTab)
     );
   }
 
-  // Обновляем счётчик станций
   const searchCount = document.getElementById('searchCount');
-  if (searchCount && currentTab === 'ru101') {
+  if (searchCount && SEARCHABLE_TABS.includes(currentTab)) {
     if (searchQuery) {
       searchCount.textContent = `Найдено: ${stationsToRender.length} из ${totalStations}`;
     } else {
@@ -721,7 +1101,7 @@ function renderStations() {
   }
 
   if (stationsToRender.length === 0) {
-    if (searchQuery && currentTab === 'ru101') {
+    if (searchQuery && SEARCHABLE_TABS.includes(currentTab)) {
       list.innerHTML = '<div class="loading">Станции не найдены</div>';
     } else {
       if (currentTab === 'favorites') {
@@ -751,7 +1131,9 @@ function renderStations() {
          title="${station.name}">
       <button class="favorite-button-icon ${favoriteClass}"
               data-station-id="${station.id}"
-              onclick="event.stopPropagation(); console.log('❤️ Клик на сердечке:', '${station.id}'); toggleFavorite('${station.id}')"
+              onmouseenter="previewFavoriteHeart(this, true)"
+              onmouseleave="previewFavoriteHeart(this, false)"
+              onclick="event.stopPropagation(); toggleFavorite('${station.id}')"
               title="${isFavorite ? 'Удалить из избранного' : 'Добавить в избранное'}">
         ${isFavorite ? '❤️' : '🤍'}
       </button>
@@ -783,26 +1165,24 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
     if (trackKey !== lastNotifiedTrack) {
       lastNotifiedTrack = trackKey;
       // Используем ту же обложку, что показывается в плеере
-      const coverUrl = trackInfo.cover || 'http://localhost:1420/logo.png';
+      const coverUrl = resolveCoverUrl(trackInfo.cover, trackInfo.station || currentStation);
       showTrackNotification(trackInfo.title, trackInfo.artist, trackInfo.station?.name, coverUrl);
     }
   }
 
   // Отменяем предыдущий таймаут анимации
+  const container = document.getElementById('currentTrackContainer');
+  const square = container?.querySelector('.current-track-square');
   if (trackDisplayAnimationTimeout) {
     clearTimeout(trackDisplayAnimationTimeout);
     trackDisplayAnimationTimeout = null;
+    resetTrackSquareAnimation(square);
   }
-  const container = document.getElementById('currentTrackContainer');
-  const square = container?.querySelector('.current-track-square');
   const titleEl = document.getElementById('currentTitle');
   const artistEl = document.getElementById('currentArtist');
   const coverEl = document.getElementById('currentimgonline');
   const videoEl = document.getElementById('currentVideo');
   const equaliser = document.getElementById('equaliser');
-  const listenersEl = document.getElementById('currentListeners');
-  const timeEl = document.getElementById('currentTime');
-  const metaSepEl = document.getElementById('currentMetaSep');
   const nextTrackEl = document.getElementById('nextTrack');
   const nextTitleEl = document.getElementById('nextTitle');
   const nextArtistEl = document.getElementById('nextArtist');
@@ -813,40 +1193,66 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
     // Показываем контейнер
     container.style.display = 'block';
 
-    // Предзагружаем картинку перед анимацией
-    const coverUrl = trackInfo.cover || 'http://localhost:1420/logo.png';
-    if (withAnimation && coverEl) {
+    const coverUrl = resolveCoverUrl(trackInfo.cover, trackInfo.station || currentStation);
+    const coverAlt = trackInfo.artist && trackInfo.title
+      ? `${trackInfo.artist} - ${trackInfo.title}`
+      : 'Обложка';
+    const COVER_ANIMATION_MS = 250;
+    const deferCoverSrcUpdate = withAnimation && square;
+    const coverFallbackUrl = resolveCoverUrl(null, trackInfo.station || currentStation);
+
+    function applyCoverSrc() {
+      if (!coverEl) return;
+      coverEl.style.display = 'block';
+      coverEl.style.opacity = '';
+      coverEl.onerror = function onCoverError() {
+        this.onerror = null;
+        this.src = coverFallbackUrl;
+      };
+      coverEl.src = coverUrl;
+      coverEl.alt = coverAlt;
+    }
+
+    if (!deferCoverSrcUpdate) {
+      resetTrackSquareAnimation(square);
+    }
+
+    if (deferCoverSrcUpdate && coverEl) {
       const preloadImg = new Image();
       preloadImg.src = coverUrl;
     }
 
-    // Анимация смены станции
-    if (withAnimation && square) {
-      // Убираем старые классы анимации
+    // Анимация смены трека: обложку меняем только после bounceOut
+    if (deferCoverSrcUpdate) {
       square.classList.remove('bounce-in', 'bounce-out', 'track-change');
-
-      // Запускаем bounceOut
       square.classList.add('bounce-out');
 
-      // После bounceOut - обновляем контент и bounceIn
-      setTimeout(() => {
+      trackDisplayAnimationTimeout = setTimeout(() => {
         square.classList.remove('bounce-out');
-
-        // Обновляем обложку
-        if (coverEl) {
-          coverEl.src = coverUrl;
-        }
-
-        // Запускаем bounceIn
-        square.classList.add('bounce-in');
-        square.classList.add('track-change');
-      }, 250); // Длительность bounceOut
+        applyCoverSrc();
+        square.classList.add('bounce-in', 'track-change');
+        trackDisplayAnimationTimeout = null;
+      }, COVER_ANIMATION_MS);
     }
 
-    // Обновляем информацию
-    titleEl.textContent = trackInfo.title;
-    titleEl.title = trackInfo.title;
-    artistEl.textContent = trackInfo.artist;
+    // Обновляем информацию о треке и станции
+    if (titleEl) {
+      titleEl.textContent = trackInfo.title;
+      titleEl.title = trackInfo.title;
+    }
+    if (artistEl) {
+      artistEl.textContent = trackInfo.artist;
+    }
+    updatePlayerStationBar(trackInfo.station || currentStation);
+
+    // Обновляем мета-информацию (слушатели, время)
+    if (trackInfo.listeners !== undefined && trackInfo.listeners !== null) {
+      currentTrackInfo.listeners = trackInfo.listeners;
+    }
+    if (trackInfo.timeText !== undefined) {
+      currentTrackInfo.timeText = trackInfo.timeText;
+    }
+    updateLiveStatsDisplay();
 
     // Обновляем обложку или видео
     const hasVideo = trackInfo.videoNow === 'yes' && trackInfo.videoUrl;
@@ -865,11 +1271,9 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
           videoEl.onerror = null;
           videoEl.onended = null;
 
-          // Показываем обложку пока видео загружается
-          if (coverEl) {
-            coverEl.style.display = 'block';
-            coverEl.src = trackInfo.cover || 'http://localhost:1420/logo.png';
-            coverEl.alt = trackInfo.artist && trackInfo.title ? `${trackInfo.artist} - ${trackInfo.title}` : 'Обложка';
+          // Показываем обложку пока видео загружается (после анимации, если она есть)
+          if (coverEl && !deferCoverSrcUpdate) {
+            applyCoverSrc();
           }
           videoEl.style.display = 'none';
           videoEl.pause();
@@ -911,7 +1315,7 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
                   videoEl.dataset.videoUrl = '';
                   if (coverEl) {
                     coverEl.style.display = 'block';
-                    coverEl.src = trackInfo.cover || 'http://localhost:1420/logo.png';
+                    coverEl.src = resolveCoverUrl(trackInfo.cover, trackInfo.station || currentStation);
                   }
                 }
                 // После показа - игнорируем ошибки
@@ -925,7 +1329,7 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
               videoEl.dataset.videoUrl = '';
               if (coverEl) {
                 coverEl.style.display = 'block';
-                coverEl.src = trackInfo.cover || 'http://localhost:1420/logo.png';
+                coverEl.src = resolveCoverUrl(trackInfo.cover, trackInfo.station || currentStation);
               }
             });
         }
@@ -935,28 +1339,12 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
         videoEl.removeAttribute('src');
         videoEl.dataset.videoUrl = '';
         videoEl.style.display = 'none';
-        if (coverEl) {
-          coverEl.style.display = 'block';
-          coverEl.src = trackInfo.cover || 'http://localhost:1420/logo.png';
-          coverEl.alt = trackInfo.artist && trackInfo.title ? `${trackInfo.artist} - ${trackInfo.title}` : 'Обложка';
+        if (coverEl && !deferCoverSrcUpdate) {
+          applyCoverSrc();
         }
       }
-    } else {
-      // Если videoEl не существует, просто показываем обложку
-      if (coverEl) {
-        coverEl.style.display = 'block';
-        coverEl.src = trackInfo.cover || 'http://localhost:1420/logo.png';
-        coverEl.alt = trackInfo.artist && trackInfo.title ? `${trackInfo.artist} - ${trackInfo.title}` : 'Обложка';
-      }
-    }
-
-    // Обновляем мета-информацию
-    const listenersText = trackInfo.listeners ? `👥 ${trackInfo.listeners}` : '';
-    const timeText = trackInfo.timeText || '';
-    if (listenersEl) listenersEl.textContent = listenersText;
-    if (timeEl) timeEl.textContent = timeText ? `⏱ ${timeText}` : '';
-    if (metaSepEl) {
-      metaSepEl.style.display = listenersText && timeText ? 'inline' : 'none';
+    } else if (coverEl && !deferCoverSrcUpdate) {
+      applyCoverSrc();
     }
 
     // Обновляем следующий трек
@@ -985,13 +1373,14 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
 // Переключение воспроизведения через кнопку текущей композиции
 window.toggleCurrentTrackPlay = function() {
   if (audio && currentStation) {
-    // Переключаем воспроизведение текущей станции
-    if (audio.paused) {
-      audio.play().catch(err => {
+    const shouldResume = audio.paused || Boolean(audio.dataset.resumeSrc);
+    if (shouldResume) {
+      resumeStreamPlayback({ audio, hlsPlayer }).catch((err) => {
         console.error('❌ Ошибка воспроизведения:', err);
       });
     } else {
-      audio.pause();
+      pauseStreamPlayback({ audio, hlsPlayer });
+      pauseBackgroundVideo();
     }
   } else if (currentTrackInfo.station) {
     // Если есть станция в информации о треке, запускаем её
@@ -1031,9 +1420,11 @@ async function fetchCurrentTrackFromAMG() {
       const trackInfo = {
         title: updatedStation.current_track || station.name,
         artist: updatedStation.current_artist || 'Прямой эфир',
-        cover: (updatedStation.artwork_url && updatedStation.artwork_url.length > 5 ? updatedStation.artwork_url : null)
-               || (updatedStation.logo && updatedStation.logo.length > 5 ? updatedStation.logo : null)
-               || 'http://localhost:1420/logo.png',
+        cover: resolveCoverUrl(
+          (updatedStation.artwork_url && updatedStation.artwork_url.length > 5 ? updatedStation.artwork_url : null)
+            || (updatedStation.logo && updatedStation.logo.length > 5 ? updatedStation.logo : null),
+          station
+        ),
         station: station,
         isPlaying: audio && !audio.paused,
         listeners: updatedStation.listeners || null,
@@ -1060,61 +1451,71 @@ async function fetchCurrentTrackFromAMG() {
   }
 
   // === Обработка AMG станций ===
-  if (station && station.station_slug) {
-    try {
-      const requestType = !currentTrackInfo?.title || currentTrackInfo.station?.id !== station.id
-        ? 'startplay'
-        : 'l';
-      const metadata = await fetchAmgTrackMetadata(station, requestType);
-      if (metadata) {
-        // Дополнительная проверка перед обновлением: убеждаемся, что это всё ещё та же станция
-        const currentStationCheck = stationById.get(currentStation.id) || stations.find(s => s.id === currentStation.id);
-        if (!currentStationCheck || currentStationCheck.id !== station.id || currentStationCheck.station_slug !== station.station_slug) {
+  if (isAmgStation(station)) {
+    if (AMG_BACKEND === 'volna' && volnaWS.isConnected()) {
+      return;
+    }
+
+    const amgKey = getAmgStationKey(station);
+    if (amgKey) {
+      try {
+        const requestType = !currentTrackInfo?.title || currentTrackInfo.station?.id !== station.id
+          ? 'startplay'
+          : 'l';
+        const metadata = await fetchAmgTrackMetadata(station, requestType);
+        if (metadata) {
+          const currentStationCheck = stationById.get(currentStation.id) || stations.find(s => s.id === currentStation.id);
+          const checkKey = getAmgStationKey(currentStationCheck);
+          if (!currentStationCheck || currentStationCheck.id !== station.id || checkKey !== amgKey) {
+            return;
+          }
+
+          if (metadata.artworkUrl) {
+            if (currentStationCheck.id === station.id && checkKey === amgKey) {
+              currentStationCheck.logo = metadata.artworkUrl;
+              currentStationCheck.artwork_url = metadata.artworkUrl;
+            }
+          }
+          const verifiedStation = currentStationCheck || station;
+          const trackInfo = {
+            title: metadata.title,
+            artist: metadata.artist,
+            cover: metadata.cover,
+            station: verifiedStation,
+            isPlaying: audio && !audio.paused,
+            listeners: metadata.listeners,
+            timeText: '',
+            nextTitle: metadata.nextTitle,
+            nextArtist: metadata.nextArtist,
+            stopAtMs: metadata.stopAtMs,
+            videoNow: metadata.videoNow,
+            videoUrl: metadata.videoUrl
+          };
+
+          const newTrackKey = `${trackInfo.artist} - ${trackInfo.title}`.trim();
+          const oldTrackKey = `${currentTrackInfo.artist} - ${currentTrackInfo.title}`.trim();
+          const withAnimation = newTrackKey && newTrackKey !== oldTrackKey;
+          scheduleTrackDisplaySync({
+            startAtMs: metadata.startAtMs,
+            apply: () => {
+              updateCurrentTrackDisplay(trackInfo, withAnimation);
+              startTrackCountdown(metadata.stopAtMs);
+              scheduleMetadataPoll(metadata.stopAtMs);
+              void persistLastStation(verifiedStation, metadata);
+            }
+          });
           return;
         }
-
-        if (metadata.artworkUrl) {
-          // Обновляем только если это всё ещё правильная станция
-          if (currentStationCheck.id === station.id && currentStationCheck.station_slug === station.station_slug) {
-            currentStationCheck.logo = metadata.artworkUrl;
-            currentStationCheck.artwork_url = metadata.artworkUrl;
-          }
-        }
-        // Используем проверенную станцию для trackInfo
-        const verifiedStation = currentStationCheck || station;
-        const trackInfo = {
-          title: metadata.title,
-          artist: metadata.artist,
-          cover: metadata.cover,
-          station: verifiedStation, // Используем проверенную станцию
-          isPlaying: audio && !audio.paused,
-          listeners: metadata.listeners,
-          timeText: '',
-          nextTitle: metadata.nextTitle,
-          nextArtist: metadata.nextArtist,
-          stopAtMs: metadata.stopAtMs,
-          videoNow: metadata.videoNow,
-          videoUrl: metadata.videoUrl
-        };
-
-        const newTrackKey = `${trackInfo.artist} - ${trackInfo.title}`.trim();
-        const oldTrackKey = `${currentTrackInfo.artist} - ${currentTrackInfo.title}`.trim();
-        const withAnimation = newTrackKey && newTrackKey !== oldTrackKey;
-        updateCurrentTrackDisplay(trackInfo, withAnimation);
-        startTrackCountdown(metadata.stopAtMs);
-        scheduleMetadataPoll(metadata.stopAtMs);
-        await persistLastStation(verifiedStation, metadata);
-        return;
+      } catch (error) {
+        // Игнорируем ошибки получения метаданных AMG
       }
-    } catch (error) {
-      // Игнорируем ошибки получения метаданных AMG
     }
   }
 
   const trackInfo = {
     title: currentStation ? currentStation.name : '',
     artist: currentStation ? 'Прямой эфир' : '',
-    cover: (currentStation?.logo && currentStation.logo.length > 5 ? currentStation.logo : null) || 'http://localhost:1420/logo.png',
+    cover: resolveCoverUrl(currentStation?.logo, currentStation),
     station: currentStation,
     isPlaying: audio && !audio.paused,
     listeners: null,
@@ -1138,6 +1539,7 @@ window.playStationById = async function(stationId) {
   let station = stations.find(s => s.id === stationId)
     || window.favoriteStationsData?.find(s => s.id === stationId)
     || stationById.get(stationId)
+    || amgStationsCache.find(s => s.id === stationId)
     || ru101StationsCache.find(s => s.id === stationId);
 
   if (!station) return;
@@ -1160,8 +1562,10 @@ window.playStation = async function(index) {
 
   const station = stations[index];
   updateWindowTitle(station.name);
+  updatePlayerStationBar(station);
 
   // Останавливаем предыдущую станцию
+  cancelPendingTrackDisplay();
   resetAudio();
   if (metadataPollTimeout) {
     clearTimeout(metadataPollTimeout);
@@ -1176,14 +1580,62 @@ window.playStation = async function(index) {
   audio = new Audio();
   audio.volume = volumeSlider ? volumeSlider.value / 100 : 0.5;
 
-  // Устанавливаем источник в зависимости от режима стриминга
-  let streamUrl = null;
-  const isHlsMode = streamingMode === 'hls' && (station.stream_hls || station.streamHls);
+  let volnaPlayData = null;
+  if (AMG_BACKEND === 'volna' && isAmgStation(station)) {
+    const amgKey = getAmgStationKey(station);
+    if (amgKey) {
+      try {
+        const wsMessage = await volnaWS.playStation(amgKey);
+        volnaPlayData = wsMessage?.data || null;
+        if (volnaPlayData) {
+          applyVolnaStreamsToStation(station, volnaPlayData);
+          const indexed = stationById.get(station.id);
+          if (indexed && indexed !== station) {
+            applyVolnaStreamsToStation(indexed, volnaPlayData);
+          }
+        }
+      } catch (wsError) {
+        console.warn('Volna WS недоступен, используем каталог/fallback:', wsError.message);
+      }
+    }
+  }
 
-  if (isHlsMode) {
-    streamUrl = station.stream_hls || station.streamHls;
-  } else {
-    streamUrl = station.stream_url || station.streamUrl;
+  // Устанавливаем источник в зависимости от доступных потоков
+  let streamUrl = null;
+  let streamKind = 'native';
+  let fallbackOptions = null;
+  const pref = getStationStreamPref(station.id);
+  const internetPref = { format_id: pref.format_id, region_id: null };
+
+  if (AMG_BACKEND === 'volna' && isAmgStation(station) && station.streamOptions?.length) {
+    const resolved = resolveActiveStream(station, internetPref, legacyStreamingMode);
+    if (resolved.option) {
+      streamUrl = resolved.option.url;
+      streamKind = resolved.option.kind;
+      fallbackOptions = resolved.options;
+      activeStreamFormatId = resolved.formatId;
+      applyLegacyStreamFields(station, resolved.options, resolved.option);
+      const indexed = stationById.get(station.id);
+      if (indexed && indexed !== station) {
+        indexed.streamOptions = station.streamOptions;
+        applyLegacyStreamFields(indexed, resolved.options, resolved.option);
+      }
+      if (resolved.formatId && resolved.formatId !== pref.format_id) {
+        await saveStreamPreference(station.id, resolved.formatId);
+      }
+    }
+  }
+
+  if (!streamUrl) {
+    const isHlsMode = legacyStreamingMode === 'hls' && (station.stream_hls || station.streamHls);
+    if (isHlsMode) {
+      streamUrl = station.stream_hls || station.streamHls;
+      streamKind = 'hls';
+    } else {
+      streamUrl = station.stream_url || station.streamUrl;
+      streamKind = 'native';
+    }
+    activeStreamFormatId = isHlsMode ? 'hls' : 'mp3';
   }
 
   // Если URL потока пустой (например, для 101.ru), получаем его через API
@@ -1203,90 +1655,40 @@ window.playStation = async function(index) {
   }
 
   currentStation = station;
+  showStationPlaybackShell(station, { withAnimation: false });
 
-  // Обработка HLS потоков через hls.js
-  if (isHlsMode && streamUrl.endsWith('.m3u8')) {
-    if (audio.canPlayType('application/vnd.apple.mpegurl')) {
-      audio.src = streamUrl;
-    } else if (typeof Hls !== 'undefined' && Hls.isSupported()) {
-      if (hlsPlayer) {
-        try {
-          hlsPlayer.destroy();
-        } catch (e) {
-          // Игнорируем
-        }
-      }
-
-      hlsPlayer = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        backBufferLength: 90
-      });
-
-      hlsPlayer.on(Hls.Events.MANIFEST_PARSED, () => {
-        audio.play().catch(err => {
-          console.error('❌ Ошибка воспроизведения HLS:', err);
-        });
-      });
-
-      hlsPlayer.on(Hls.Events.ERROR, (event, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              hlsPlayer.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hlsPlayer.recoverMediaError();
-              break;
-            default:
-              // Fallback на MP3 при фатальной ошибке HLS
-              hlsPlayer.destroy();
-              hlsPlayer = null;
-              const mp3Url = station.stream_url || station.streamUrl;
-              if (mp3Url) {
-                console.error('⚠️ HLS не работает, переключаюсь на MP3:', station.name);
-                audio.src = mp3Url;
-                audio.play().catch(() => {});
-              }
-              break;
-          }
-        }
-      });
-
-      hlsPlayer.loadSource(streamUrl);
-      hlsPlayer.attachMedia(audio);
-    } else {
-      if (station.stream_url || station.streamUrl) {
-        audio.src = station.stream_url || station.streamUrl;
-      } else {
-        return;
-      }
-    }
-  } else {
-    audio.src = streamUrl;
-  }
+  const playback = await playStream({
+    url: streamUrl,
+    kind: streamKind,
+    audio,
+    hlsPlayer,
+    station,
+    fallbackOptions
+  });
+  hlsPlayer = playback.hlsPlayer;
 
   // Обновляем информацию о текущей композиции
-  fetchCurrentTrackFromAMG();
+  if (volnaPlayData && AMG_BACKEND === 'volna') {
+    await applyVolnaTrackMetadata(volnaPlayData, station, {
+      withAnimation: true,
+      isStationStart: true
+    });
+  } else {
+    fetchCurrentTrackFromAMG();
+  }
 
   // Добавляем обработчики событий аудио
   audio.addEventListener('play', () => {
-    if (currentTrackInfo.station) {
-      currentTrackInfo.isPlaying = true;
-      updateCurrentTrackDisplay(currentTrackInfo);
-    }
+    updateTrackPlayingState(true);
   });
 
   audio.addEventListener('pause', () => {
-    if (currentTrackInfo.station) {
-      currentTrackInfo.isPlaying = false;
-      updateCurrentTrackDisplay(currentTrackInfo);
-    }
+    updateTrackPlayingState(false);
   });
 
   // Обновляем UI
   renderStations();
-  updateStreamingModeUI(); // Обновляем видимость кнопки режима стриминга
+  updateStreamSelectorUI(station, activeStreamFormatId);
 
   // Запоминаем время смены станции (чтобы не показывать уведомление о песне сразу после)
   stationChangedAt = Date.now();
@@ -1306,17 +1708,11 @@ window.playStation = async function(index) {
     console.error('❌ Ошибка аудио:', errorMessages[error?.code] || 'Неизвестная ошибка', 'URL:', streamUrl);
   };
 
-  // Воспроизводим (для не-HLS потоков или нативных HLS)
-  if (!isHlsMode || (isHlsMode && audio.canPlayType('application/vnd.apple.mpegurl'))) {
+  // Воспроизводим сразу только если hls.js не управляет воспроизведением
+  if (!playback.usesHlsJs) {
     audio.play().catch(err => {
       console.error('❌ Ошибка воспроизведения:', err, 'URL:', streamUrl);
     });
-  }
-
-  // Обновляем отображение текущей композиции с анимацией
-  if (currentTrackInfo.station) {
-    currentTrackInfo.isPlaying = true;
-    updateCurrentTrackDisplay(currentTrackInfo, true);
   }
 
   // Обновляем текущий трек
@@ -1391,9 +1787,11 @@ async function loadSettings() {
 
     // Загружаем режим стриминга
     if (settings.streaming_mode && (settings.streaming_mode === 'mp3' || settings.streaming_mode === 'hls')) {
-      streamingMode = settings.streaming_mode;
-      updateStreamingModeUI();
+      legacyStreamingMode = settings.streaming_mode;
     }
+
+    await loadStreamPreferencesFromSettings();
+    updateStreamSelectorUI(currentStation, activeStreamFormatId);
 
     // Устанавливаем громкость
     if (volumeSlider && volumeValue && settings.volume !== undefined) {
@@ -1454,7 +1852,7 @@ async function loadSettings() {
       const trackInfo = {
         title: settings.last_track_title || 'Загрузка...',
         artist: settings.last_track_artist || '',
-        cover: settings.last_track_cover || currentTrackInfo.cover || 'http://localhost:1420/logo.png',
+        cover: resolveCoverUrl(settings.last_track_cover || currentTrackInfo.cover, trackInfo.station),
         station: {
           id: settings.last_station_id || 'last_station',
           name: stationName,
@@ -1470,7 +1868,15 @@ async function loadSettings() {
         videoUrl: settings.last_track_video_url || ''
       };
       updateCurrentTrackDisplay(trackInfo, false);
+      updatePlayerStationBar(trackInfo.station);
       updateWindowTitle(stationName);
+    }
+
+    if (AMG_BACKEND === 'volna') {
+      const lastKey = lastStationId?.startsWith('amg_')
+        ? lastStationId.slice(4)
+        : 0;
+      volnaWS.connect({ stationId: lastKey || 0, wasPlaying: false });
     }
 
     return settings;
@@ -1508,8 +1914,10 @@ async function initControls() {
 
 // Переменная для поиска
 let searchQuery = '';
-// Кэш станций для поиска (чтобы асинхронные операции не сбивали поиск)
+// Кэш станций для поиска (чтобы асинхронные операции не сбивали фильтр)
 let ru101StationsCache = [];
+let amgStationsCache = [];
+const SEARCHABLE_TABS = ['ru101', 'amg'];
 // Таймстамп последнего обновления 101.ru (для ограничения обновлений)
 let ru101LastUpdate = 0;
 const RU101_UPDATE_INTERVAL = 5 * 60 * 1000; // 5 минут
@@ -1538,16 +1946,14 @@ window.switchTab = function(tab) {
   if (settingsPage) settingsPage.style.display = 'none';
   if (settingsButton) settingsButton.classList.remove('active');
 
-  // Показываем/скрываем поиск для 101.ru
+  // Показываем/скрываем поиск для AMG и 101.ru
   if (searchContainer) {
-    if (tab === 'ru101') {
+    if (SEARCHABLE_TABS.includes(tab)) {
       searchContainer.classList.add('visible');
     } else {
       searchContainer.classList.remove('visible');
-      // Сбрасываем поиск и кэш при уходе с вкладки
       if (searchInput) searchInput.value = '';
       searchQuery = '';
-      ru101StationsCache = [];
     }
   }
 
@@ -1584,8 +1990,8 @@ function loadSourceStations(sourceType) {
         }
         stations = sourceStations;
         indexStations(stations);
-        if (sourceType === 'ru101') {
-          ru101StationsCache = [...stations];
+        if (sourceType === 'ru101' || sourceType === 'amg') {
+          updateStationsCacheForTab(sourceType, stations);
         }
         renderStations();
       }
@@ -1637,6 +2043,9 @@ async function updateStationsInBackground(sourceType, sourceInstance) {
 
       if (currentTab === sourceType) {
         stations = freshStations;
+        if (sourceType === 'ru101' || sourceType === 'amg') {
+          updateStationsCacheForTab(sourceType, freshStations);
+        }
         rehydrateFavorites();
         renderStations();
       }
@@ -1655,7 +2064,9 @@ window.toggleFavorite = async function(stationId) {
     if (currentTab === 'favorites') {
       stationData = window.favoriteStationsData?.find(s => s.id === stationId);
     } else {
-      stationData = stations.find(s => s.id === stationId);
+      stationData = stations.find(s => s.id === stationId)
+        || stationById.get(stationId)
+        || (currentStation?.id === stationId ? currentStation : null);
     }
 
     if (!stationData) return;
@@ -1679,6 +2090,10 @@ window.toggleFavorite = async function(stationId) {
     }
 
     renderStations();
+
+    if (currentStation?.id === stationId) {
+      updatePlayerStationBar(currentStation);
+    }
 
     if (window.favoriteStationsData) {
       const deduped = dedupeStations(window.favoriteStationsData);
@@ -2019,6 +2434,7 @@ function cleanupDrag() {
 
 // Инициализация - ждем загрузки DOM
 function initApp() {
+  initVolnaWebSocket();
   initControls();
   initMediaSession();
 
@@ -2029,7 +2445,7 @@ function initApp() {
     });
   });
 
-  // Инициализация поиска для 101.ru
+  // Инициализация поиска для AMG и 101.ru
   const searchInput = document.getElementById('searchInput');
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
@@ -2054,7 +2470,9 @@ function initApp() {
   // Небольшая задержка, чтобы убедиться, что DOM готов
   setTimeout(() => {
     loadStations();
-    updateStreamingModeUI(); // Инициализируем кнопку режима стриминга
+    if (currentStation) {
+      updateStreamSelectorUI(currentStation, activeStreamFormatId);
+    }
     // Устанавливаем заголовок по умолчанию, если станция не выбрана
     if (!currentStation) {
       updateWindowTitle('');
@@ -2246,41 +2664,30 @@ setInterval(async () => {
 }, 2000);
 
 // Функции для переключения режима стриминга
+// Legacy toggle (скрыт в UI, оставлен для совместимости)
 function updateStreamingModeUI() {
-  const toggleEl = document.getElementById('streamingModeToggle');
-  const valueEl = document.getElementById('streamingModeValue');
-  if (toggleEl && valueEl) {
-    valueEl.textContent = streamingMode.toUpperCase();
-
-    // Показываем кнопку только если текущая станция поддерживает оба режима
-    if (currentStation) {
-      const hasHls = currentStation.stream_hls || currentStation.streamHls;
-      const hasMp3 = currentStation.stream_url || currentStation.streamUrl;
-      toggleEl.style.display = (hasHls && hasMp3) ? 'flex' : 'none';
-    } else {
-      toggleEl.style.display = 'flex'; // Показываем по умолчанию
-    }
-  }
+  updateStreamSelectorUI(currentStation, activeStreamFormatId);
 }
 
 window.toggleStreamingMode = async function() {
-  streamingMode = streamingMode === 'mp3' ? 'hls' : 'mp3';
-  updateStreamingModeUI();
-
+  legacyStreamingMode = legacyStreamingMode === 'mp3' ? 'hls' : 'mp3';
   try {
-    await invoke('set_streaming_mode', { mode: streamingMode });
-
+    await invoke('set_streaming_mode', { mode: legacyStreamingMode });
+    if (currentStation && isAmgStation(currentStation)) {
+      const pref = getStationStreamPref(currentStation.id);
+      await saveStreamPreference(currentStation.id, legacyStreamingMode);
+    }
     if (currentStation && audio && !audio.paused) {
-      const currentIndex = stations.findIndex(s => s.id === currentStation.id);
+      const currentIndex = stations.findIndex((item) => item.id === currentStation.id);
       if (currentIndex !== -1) {
-        playStation(currentIndex);
+        await playStation(currentIndex);
       }
     }
   } catch (error) {
-    console.error('❌ Ошибка сохранения режима стриминга:', error);
-    streamingMode = streamingMode === 'mp3' ? 'hls' : 'mp3';
-    updateStreamingModeUI();
+    console.error('Ошибка сохранения режима стриминга:', error);
+    legacyStreamingMode = legacyStreamingMode === 'mp3' ? 'hls' : 'mp3';
   }
+  updateStreamSelectorUI(currentStation, activeStreamFormatId);
 };
 
 // Обработка закрытия окна (скрытие в трей) - будет реализовано позже

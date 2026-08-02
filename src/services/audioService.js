@@ -3,6 +3,8 @@
  * Поддерживает MP3 и HLS потоки
  */
 
+import { isHlsUrl } from '../utils/helpers.js';
+
 class AudioService {
   constructor() {
     this.audio = null;
@@ -145,7 +147,7 @@ class AudioService {
   }
 
   _isHlsStream(url) {
-    return url?.endsWith('.m3u8');
+    return isHlsUrl(url);
   }
 
   _playDirect(streamUrl) {
@@ -156,21 +158,14 @@ class AudioService {
   }
 
   async _playHls(streamUrl) {
-    // Нативная поддержка HLS (Safari)
-    if (this.audio.canPlayType('application/vnd.apple.mpegurl')) {
-      this.audio.src = streamUrl;
-      this.audio.play().catch(() => {});
-      return;
-    }
-
-    // Используем hls.js
+    // hls.js первым: WebView2/Chromium возвращает canPlayType("maybe"), но HLS нативно не воспроизводит
     if (typeof Hls !== 'undefined' && Hls.isSupported()) {
       if (this.hlsPlayer) {
         this.hlsPlayer.destroy();
       }
 
       this.hlsPlayer = new Hls({
-        enableWorker: true,
+        enableWorker: false,
         lowLatencyMode: false,
         backBufferLength: 90
       });
@@ -198,12 +193,20 @@ class AudioService {
 
       this.hlsPlayer.loadSource(streamUrl);
       this.hlsPlayer.attachMedia(this.audio);
-    } else {
-      // Fallback на MP3
-      const mp3Url = this.currentStation?.stream_url || this.currentStation?.streamUrl;
-      if (mp3Url) {
-        this._playDirect(mp3Url);
-      }
+      return;
+    }
+
+    // Нативная поддержка HLS (Safari)
+    if (this.audio.canPlayType('application/vnd.apple.mpegurl')) {
+      this.audio.src = streamUrl;
+      this.audio.play().catch(() => {});
+      return;
+    }
+
+    // Fallback на MP3
+    const mp3Url = this.currentStation?.stream_url || this.currentStation?.streamUrl;
+    if (mp3Url) {
+      this._playDirect(mp3Url);
     }
   }
 

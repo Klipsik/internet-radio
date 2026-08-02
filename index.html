@@ -143,8 +143,14 @@
       font-size: 20px;
       cursor: pointer;
       padding: 5px;
-      transition: transform 0.2s;
+      transition: opacity 0.2s ease, transform 0.2s;
       z-index: 10;
+      opacity: 0;
+    }
+
+    .station-item:hover .favorite-button,
+    .favorite-button.favorited {
+      opacity: 1;
     }
 
     .favorite-button:hover {
@@ -323,35 +329,169 @@
       position: relative;
     }
 
-    /* Streaming Mode Toggle Button */
-    .streaming-mode-toggle {
-      position: absolute;
-      top: 32px;
-      right: 32px;
-      z-index: 10;
+    /* Stream selector (format chips) */
+    .player-stream-bar {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 0 15px 10px;
+    }
+
+    .player-stream-bar.visible {
       display: flex;
-      align-items: center;
-      justify-content: center;
-      background: transparent;
-      border: 1px solid rgba(255, 255, 255, 0.3);
-      border-radius: 4px;
-      padding: 8px 16px;
+    }
+
+    .stream-selector {
+      display: none;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      gap: 6px;
+    }
+
+    .stream-selector.visible {
+      display: flex;
+    }
+
+    .stream-chip {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+      padding: 5px 11px;
       cursor: pointer;
       transition: all 0.2s ease;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.35px;
+      color: rgba(255, 255, 255, 0.92);
+      line-height: 1;
+    }
+
+    .stream-chip:hover {
+      border-color: rgba(255, 255, 255, 0.45);
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    .stream-chip.active {
+      background: rgba(255, 107, 74, 0.95);
+      border-color: rgba(255, 107, 74, 1);
+      color: #fff;
+    }
+
+    .player-top-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 3;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      background: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0.82) 0%,
+        rgba(0, 0, 0, 0.45) 70%,
+        transparent 100%
+      );
+      pointer-events: none;
+    }
+
+    .player-station-row {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .player-station-title-group {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .player-station-logo {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      object-fit: cover;
+      flex-shrink: 0;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+
+    .player-station-name {
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: rgba(255, 255, 255, 0.95);
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+    }
+
+    .player-station-favorite {
+      flex-shrink: 0;
+      background: none !important;
+      border: none !important;
+      box-shadow: none !important;
+      outline: none !important;
+      -webkit-appearance: none;
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0;
+      margin: 0;
+      transition: transform 0.15s ease;
+    }
+
+    .player-station-favorite:hover,
+    .player-station-favorite:focus,
+    .player-station-favorite:active {
+      background: none !important;
+      box-shadow: none !important;
+      outline: none !important;
+      transform: scale(1.12);
+    }
+
+    .player-station-favorite.favorited {
+      opacity: 1;
+    }
+
+    .player-live-stats {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       font-size: 11px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       color: rgba(255, 255, 255, 0.9);
+      letter-spacing: 0.3px;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+      pointer-events: auto;
     }
 
-    .streaming-mode-toggle:hover {
-      border-color: rgba(255, 255, 255, 0.5);
-      background: rgba(255, 255, 255, 0.05);
+    .player-live-stats .meta-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
     }
 
-    .streaming-mode-toggle.active {
-      border-color: rgba(255, 255, 255, 0.6);
+    .player-live-stats .meta-sep {
+      opacity: 0.45;
+    }
+
+    /* Legacy streaming toggle - hidden */
+    .streaming-mode-toggle {
+      display: none !important;
     }
 
     .current-track-square {
@@ -387,28 +527,30 @@
     }
 
     .current-track-info {
+      position: relative;
+      padding: 12px 15px 15px;
+      background: linear-gradient(to top,
+        rgba(0, 0, 0, 0.92) 0%,
+        rgba(0, 0, 0, 0.75) 55%,
+        rgba(0, 0, 0, 0.35) 100%);
+    }
+
+    .current-track-bottom {
       position: absolute;
       bottom: 0;
       left: 0;
       right: 0;
-      padding: 15px;
-      background: linear-gradient(to top,
-        rgba(0, 0, 0, 0.9) 0%,
-        rgba(0, 0, 0, 0.7) 30%,
-        rgba(0, 0, 0, 0.4) 60%,
-        rgba(0, 0, 0, 0.1) 90%,
-        transparent 100%);
       z-index: 2;
     }
 
     .current-track-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       font-size: 16px;
       font-weight: 800;
       color: white;
       margin: 0;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
       margin-bottom: 6px;
       text-shadow:
         0 1px 0 rgba(0, 0, 0, 0.8),
@@ -417,6 +559,14 @@
         0 4px 8px rgba(0, 0, 0, 0.8);
       letter-spacing: 0.5px;
       line-height: 1.1;
+    }
+
+    .current-track-title > span {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .current-track-artist {
@@ -436,24 +586,7 @@
     }
 
     .current-track-meta {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 6px;
-      font-size: 12px;
-      color: rgba(255, 255, 255, 0.85);
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-    }
-
-    .current-track-meta .meta-item {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .current-track-meta .meta-sep {
-      opacity: 0.5;
+      display: none;
     }
 
     .next-track {
@@ -666,10 +799,11 @@
 
     .favorite-button-icon {
       position: absolute;
-      top: 5px;
-      right: 5px;
-      background: transparent !important;
-      border: none;
+      top: 6px;
+      right: 6px;
+      background: none !important;
+      border: none !important;
+      box-shadow: none !important;
       width: auto;
       height: auto;
       display: flex;
@@ -678,29 +812,30 @@
       cursor: pointer;
       font-size: 20px;
       line-height: 1;
-      transition: transform 0.3s;
+      transition: opacity 0.2s ease, transform 0.15s ease;
       z-index: 10;
       pointer-events: auto;
-      padding: 4px;
-      outline: none;
+      padding: 0;
+      margin: 0;
+      outline: none !important;
+      -webkit-appearance: none;
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      opacity: 0;
     }
 
-    .favorite-button-icon:hover {
-      transform: scale(1.2);
-      background: transparent !important;
-    }
-
-    .favorite-button-icon:active {
-      background: transparent !important;
-    }
-
-    .favorite-button-icon:focus {
-      background: transparent !important;
-      outline: none;
-    }
-
+    .station-icon:hover .favorite-button-icon,
     .favorite-button-icon.favorited {
-      filter: none;
+      opacity: 1;
+    }
+
+    .favorite-button-icon:hover,
+    .favorite-button-icon:focus,
+    .favorite-button-icon:active {
+      background: none !important;
+      box-shadow: none !important;
+      outline: none !important;
+      transform: scale(1.15);
     }
 
     /* Стили для 101.ru */
@@ -1002,25 +1137,40 @@
         </div>
         <div class="init-overlay" id="initOverlay">Инициализация...</div>
         <div class="current-track-square" onclick="toggleCurrentTrackPlay()">
-          <div id="videocover"></div>
-          <video id="currentVideo" class="current-track-video" muted playsinline autoplay loop preload="auto" crossorigin="anonymous"></video>
-          <img id="currentimgonline" class="current-track-cover" src="http://localhost:1420/logo.png" alt="Обложка">
-          <div class="current-track-info">
-            <h3 class="current-track-title" id="currentTitle">
-              <div id="equaliser" class="equaliser equaliser--playing" style="display: none;">
-                <span></span><span></span><span></span><span></span>
+          <div class="player-top-bar">
+            <div class="player-station-row">
+              <img class="player-station-logo" id="currentStationLogo" alt="" onclick="event.stopPropagation()">
+              <div class="player-station-title-group">
+                <div class="player-station-name" id="currentStationName" title=""></div>
+                <button type="button" class="player-station-favorite" id="currentStationFavorite" title="Избранное" onclick="event.stopPropagation(); toggleFavoriteFromPlayer()">🤍</button>
               </div>
-            </h3>
-            <h4 class="current-track-artist" id="currentArtist"></h4>
-            <div class="current-track-meta">
+            </div>
+            <div class="player-live-stats">
               <span class="meta-item" id="currentListeners"></span>
               <span class="meta-sep" id="currentMetaSep">•</span>
               <span class="meta-item" id="currentTime"></span>
             </div>
-            <div class="next-track" id="nextTrack" style="display: none;">
-              <div class="next-track-label">Далее</div>
-              <div class="next-track-title" id="nextTitle"></div>
-              <div class="next-track-artist" id="nextArtist"></div>
+          </div>
+          <div id="videocover"></div>
+          <video id="currentVideo" class="current-track-video" muted playsinline autoplay loop preload="auto" crossorigin="anonymous"></video>
+          <img id="currentimgonline" class="current-track-cover" src="http://localhost:1420/logo.png" alt="Обложка">
+          <div class="current-track-bottom">
+            <div class="player-stream-bar" id="streamControls" onclick="event.stopPropagation()">
+              <div class="stream-selector" id="streamSelector"></div>
+            </div>
+            <div class="current-track-info">
+              <h3 class="current-track-title">
+                <span id="currentTitle"></span>
+                <div id="equaliser" class="equaliser equaliser--playing" style="display: none;">
+                  <span></span><span></span><span></span><span></span>
+                </div>
+              </h3>
+              <h4 class="current-track-artist" id="currentArtist"></h4>
+              <div class="next-track" id="nextTrack" style="display: none;">
+                <div class="next-track-label">Далее</div>
+                <div class="next-track-title" id="nextTitle"></div>
+                <div class="next-track-artist" id="nextArtist"></div>
+              </div>
             </div>
           </div>
         </div>

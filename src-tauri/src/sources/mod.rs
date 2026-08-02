@@ -1,11 +1,17 @@
-mod amg;
+mod amg_legacy;
 mod ru101;
+mod volna;
 
-pub use amg::AmgSource;
+#[allow(dead_code)]
+pub use amg_legacy::AmgLegacySource;
 pub use ru101::Ru101Source;
+pub use volna::VolnaSource;
 
 use crate::models::RadioStation;
 use async_trait::async_trait;
+
+/// Использовать volna.top вместо legacy WordPress API для AMG
+pub const AMG_USE_VOLNA: bool = true;
 
 /// Trait для источников радиостанций
 #[async_trait]

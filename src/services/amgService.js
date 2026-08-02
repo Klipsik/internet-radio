@@ -1,3 +1,6 @@
+/**
+ * @deprecated legacy AMG API (info.volna.top). Используется только как HTTP fallback при недоступном WebSocket.
+ */
 const AMG_TRACK_API_BASE = 'https://info.volna.top/tag';
 
 function formatTrackTime(value) {
@@ -50,9 +53,10 @@ function buildTrackUrl(slug, paramName = 'l') {
 }
 
 export async function fetchAmgTrackMetadata(station, requestType = 'l') {
-  if (!station?.station_slug) return null;
+  const slug = station?.meta_key || station?.station_slug;
+  if (!slug) return null;
 
-  const url = buildTrackUrl(station.station_slug, requestType);
+  const url = buildTrackUrl(slug, requestType);
 
   try {
     const response = await fetch(url);
@@ -66,7 +70,7 @@ export async function fetchAmgTrackMetadata(station, requestType = 'l') {
   const stopAtMs = parseMskDateTimeToMs(data.stop_now);
 
   // Попытка получить "далее" из плейлиста конкретной станции
-  const playlistNext = data[`${station.station_slug}_pls_dalee`];
+  const playlistNext = data[`${slug}_pls_dalee`];
   let nextTitle = '';
   let nextArtist = '';
   if (playlistNext && typeof playlistNext === 'object') {

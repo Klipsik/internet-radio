@@ -3,6 +3,20 @@
  */
 
 /**
+ * Проверить, является ли URL HLS-плейлистом (.m3u8)
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function isHlsUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith('.m3u8');
+  } catch {
+    return url.split('?')[0].split('#')[0].toLowerCase().endsWith('.m3u8');
+  }
+}
+
+/**
  * Нормализация ключа метаданных
  * @param {string} value
  * @returns {string}

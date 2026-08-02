@@ -58,6 +58,16 @@ pub struct RadioStation {
     /// Категория/жанр на 101.ru
     pub category: Option<String>,
 
+    // === Volna.top каталог ===
+    /// FM-частота (ch из radio.json)
+    pub fm_frequency: Option<String>,
+    /// Альтернативные названия для поиска (name2)
+    pub search_aliases: Option<String>,
+    /// Slug на сайте volna.top (u)
+    pub site_slug: Option<String>,
+    /// Версия каталога (2 = volna.top/radio.json)
+    pub catalog_version: Option<u8>,
+
     // === Общие поля ===
     /// Количество слушателей
     pub listeners: Option<u32>,
@@ -102,10 +112,14 @@ impl RadioStation {
             artwork_url_p: None,
             artwork_url_w: None,
             artwork_url_w_p: None,
-            meta_server: Some("https://info.volna.top/radio.json".to_string()),
+            meta_server: Some("https://volna.top/radio.json".to_string()),
             meta_key: Some(slug.to_string()),
             channel_id: None,
             category: None,
+            fm_frequency: None,
+            search_aliases: None,
+            site_slug: None,
+            catalog_version: None,
             listeners: None,
             stop_at_ms: None,
         }
@@ -131,6 +145,10 @@ impl RadioStation {
             meta_key: None,
             channel_id: Some(channel_id),
             category: None,
+            fm_frequency: None,
+            search_aliases: None,
+            site_slug: None,
+            catalog_version: None,
             listeners: None,
             stop_at_ms: None,
         }

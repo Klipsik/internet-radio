@@ -1,12 +1,14 @@
 use crate::models::{RadioSource, RadioStation};
-use crate::sources::{AmgSource, RadioSourceTrait, Ru101Source};
+use crate::sources::{AmgLegacySource, RadioSourceTrait, Ru101Source, VolnaSource, AMG_USE_VOLNA};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 /// Сервис управления станциями из всех источников
 pub struct StationService {
-    amg_source: AmgSource,
+    volna_source: VolnaSource,
+    #[allow(dead_code)]
+    amg_legacy_source: AmgLegacySource,
     ru101_source: Ru101Source,
     /// Кэш станций по источникам
     cache: Arc<RwLock<HashMap<RadioSource, Vec<RadioStation>>>>,
@@ -15,7 +17,8 @@ pub struct StationService {
 impl StationService {
     pub fn new() -> Self {
         Self {
-            amg_source: AmgSource::new(),
+            volna_source: VolnaSource::new(),
+            amg_legacy_source: AmgLegacySource::new(),
             ru101_source: Ru101Source::new(),
             cache: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -27,11 +30,11 @@ impl StationService {
         source: RadioSource,
     ) -> Result<Vec<RadioStation>, Box<dyn std::error::Error + Send + Sync>> {
         let stations = match source {
-            RadioSource::Amg => self.amg_source.fetch_stations().await?,
+            RadioSource::Amg if AMG_USE_VOLNA => self.volna_source.fetch_stations().await?,
+            RadioSource::Amg => self.amg_legacy_source.fetch_stations().await?,
             RadioSource::Ru101 => self.ru101_source.fetch_stations().await?,
         };
 
-        // Кэшируем результат
         {
             let mut cache = self.cache.write().await;
             cache.insert(source, stations.clone());
@@ -66,7 +69,8 @@ impl StationService {
         station: &RadioStation,
     ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
         match station.source {
-            RadioSource::Amg => self.amg_source.get_stream_url(station).await,
+            RadioSource::Amg if AMG_USE_VOLNA => self.volna_source.get_stream_url(station).await,
+            RadioSource::Amg => self.amg_legacy_source.get_stream_url(station).await,
             RadioSource::Ru101 => self.ru101_source.get_stream_url(station).await,
         }
     }
@@ -77,7 +81,8 @@ impl StationService {
         station: &mut RadioStation,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match station.source {
-            RadioSource::Amg => self.amg_source.update_metadata(station).await,
+            RadioSource::Amg if AMG_USE_VOLNA => self.volna_source.update_metadata(station).await,
+            RadioSource::Amg => self.amg_legacy_source.update_metadata(station).await,
             RadioSource::Ru101 => self.ru101_source.update_metadata(station).await,
         }
     }
