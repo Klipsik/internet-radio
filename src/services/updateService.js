@@ -23,18 +23,36 @@ let started = false;
  */
 export function formatUpdaterError(err) {
   if (!err) return 'Неизвестная ошибка обновления';
-  if (typeof err === 'string') return err;
+  if (typeof err === 'string') {
+    return humanizeUpdaterMessage(err);
+  }
   if (typeof err === 'object') {
     const message = /** @type {{ message?: unknown, error?: unknown }} */ (err).message
       ?? /** @type {{ error?: unknown }} */ (err).error;
-    if (typeof message === 'string' && message.trim()) return message;
+    if (typeof message === 'string' && message.trim()) {
+      return humanizeUpdaterMessage(message);
+    }
     try {
-      return JSON.stringify(err);
+      return humanizeUpdaterMessage(JSON.stringify(err));
     } catch {
       // fall through
     }
   }
-  return String(err);
+  return humanizeUpdaterMessage(String(err));
+}
+
+/**
+ * @param {string} message
+ */
+function humanizeUpdaterMessage(message) {
+  const lower = message.toLowerCase();
+  if (lower.includes('invalid updater binary format')) {
+    return 'Автообновление не смогло поставить пакет (часто на старом .deb). Скачайте 1.4.2+ вручную с Releases - дальше обновления заработают.';
+  }
+  if (lower.includes('could not fetch') || lower.includes('network') || lower.includes('error sending request')) {
+    return 'Не удалось проверить обновления (сеть). Откройте Releases вручную.';
+  }
+  return message;
 }
 
 /**

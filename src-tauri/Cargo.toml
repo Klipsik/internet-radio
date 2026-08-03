@@ -1,6 +1,6 @@
 [package]
 name = "intyrnet-radivo"
-version = "1.4.1"
+version = "1.4.2"
 description = "Интырнэт Радиво - приложение для прослушивания радио"
 authors = ["Radio App"]
 license = ""
@@ -12,11 +12,11 @@ name = "intyrnet_radivo_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.0", features = [] }
+tauri-build = { version = "2.6", features = [] }
 
 [dependencies]
-tauri = { version = "2.0", features = ["tray-icon", "macos-private-api"] }
-tauri-plugin-shell = "2.0"
+tauri = { version = "2.10", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-shell = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 reqwest = { version = "0.11", features = ["json", "cookies", "rustls-tls"], default-features = false }
@@ -25,7 +25,7 @@ tokio = { version = "1", features = ["full"] }
 url = "2.5"
 async-trait = "0.1"
 urlencoding = "2.1"
-tauri-plugin-single-instance = "2.3.7"
+tauri-plugin-single-instance = "2"
 base64 = "0.22"
 tauri-plugin-process = "2"
 
@@ -33,5 +33,5 @@ tauri-plugin-process = "2"
 default = []
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.10"
 tauri-plugin-process = "2"
