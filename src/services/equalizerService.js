@@ -336,10 +336,15 @@ export function initEqPanelHandlers() {
   const panel = document.getElementById('eqPanel');
   const enabledToggle = document.getElementById('eqEnabledToggle');
 
+  const syncEqPanelOpenClass = () => {
+    document.body.classList.toggle('eq-panel-open', !!panel?.classList.contains('visible'));
+  };
+
   btn?.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!available) return;
     panel?.classList.toggle('visible');
+    syncEqPanelOpenClass();
   });
 
   enabledToggle?.addEventListener('change', (e) => {
@@ -370,7 +375,9 @@ export function initEqPanelHandlers() {
     if (!panel?.classList.contains('visible')) return;
     if (panel.contains(e.target) || btn?.contains(e.target)) return;
     panel.classList.remove('visible');
+    syncEqPanelOpenClass();
   });
 
+  syncEqPanelOpenClass();
   syncUi();
 }

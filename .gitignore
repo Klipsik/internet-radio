@@ -48,6 +48,9 @@ signing/
 # Local documentation
 .docs/
 
+# Cursor IDE (local only)
+.cursor/
+
 # Environment files
 .env
 .env.local
