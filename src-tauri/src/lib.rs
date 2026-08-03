@@ -16,6 +16,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_ui_layout() -> String {
+    "vertical".to_string()
+}
+
+fn default_eq_bands() -> Vec<f32> {
+    vec![0.0, 0.0, 0.0, 0.0, 0.0]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct StationStreamPref {
     format_id: String,
@@ -39,6 +47,16 @@ struct AppSettings {
     stream_preferences: HashMap<String, StationStreamPref>,
     window_width: Option<f64>,
     window_height: Option<f64>,
+    #[serde(default)]
+    window_width_vertical: Option<f64>,
+    #[serde(default)]
+    window_height_vertical: Option<f64>,
+    #[serde(default)]
+    window_width_horizontal: Option<f64>,
+    #[serde(default)]
+    window_height_horizontal: Option<f64>,
+    #[serde(default = "default_ui_layout")]
+    ui_layout: String,
     #[serde(default = "default_true")]
     show_notifications: bool,
     #[serde(default = "default_true")]
@@ -46,6 +64,12 @@ struct AppSettings {
     /// Не напоминать об обновлении до этого unix timestamp (мс)
     #[serde(default)]
     update_snooze_until: Option<i64>,
+    #[serde(default)]
+    eq_enabled: bool,
+    #[serde(default)]
+    eq_preset: Option<String>,
+    #[serde(default = "default_eq_bands")]
+    eq_bands: Vec<f32>,
     /// Избранные станции (полная информация для разных источников)
     favorite_stations: Vec<RadioStation>,
     /// Кэш станций по источникам (ключ: "amg" или "ru101")
@@ -68,9 +92,17 @@ impl Default for AppSettings {
             stream_preferences: HashMap::new(),
             window_width: None,
             window_height: None,
+            window_width_vertical: None,
+            window_height_vertical: None,
+            window_width_horizontal: None,
+            window_height_horizontal: None,
+            ui_layout: default_ui_layout(),
             show_notifications: true,
             show_station_notifications: true,
             update_snooze_until: None,
+            eq_enabled: false,
+            eq_preset: Some("flat".to_string()),
+            eq_bands: default_eq_bands(),
             favorite_stations: Vec::new(),
             cached_stations: HashMap::new(),
         }
@@ -407,7 +439,7 @@ async fn set_stream_preference(
     Ok(())
 }
 
-/// Сохранить размер окна
+/// Сохранить размер окна (с учётом текущего layout)
 #[tauri::command]
 async fn save_window_size(
     width: f64,
@@ -417,6 +449,49 @@ async fn save_window_size(
     let mut settings = state.settings.write().await;
     settings.window_width = Some(width);
     settings.window_height = Some(height);
+    if settings.ui_layout == "horizontal" {
+        settings.window_width_horizontal = Some(width);
+        settings.window_height_horizontal = Some(height);
+    } else {
+        settings.window_width_vertical = Some(width);
+        settings.window_height_vertical = Some(height);
+    }
+    settings
+        .save()
+        .map_err(|e| format!("Ошибка сохранения: {}", e))?;
+    Ok(())
+}
+
+/// Установить режим UI: vertical | horizontal
+#[tauri::command]
+async fn set_ui_layout(layout: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if layout != "vertical" && layout != "horizontal" {
+        return Err("layout должен быть vertical или horizontal".to_string());
+    }
+    let mut settings = state.settings.write().await;
+    settings.ui_layout = layout;
+    settings
+        .save()
+        .map_err(|e| format!("Ошибка сохранения: {}", e))?;
+    Ok(())
+}
+
+/// Сохранить настройки эквалайзера
+#[tauri::command]
+async fn set_eq_settings(
+    enabled: bool,
+    preset: Option<String>,
+    bands: Vec<f32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let mut settings = state.settings.write().await;
+    settings.eq_enabled = enabled;
+    settings.eq_preset = preset;
+    settings.eq_bands = if bands.len() == 5 {
+        bands
+    } else {
+        default_eq_bands()
+    };
     settings
         .save()
         .map_err(|e| format!("Ошибка сохранения: {}", e))?;
@@ -948,6 +1023,8 @@ pub fn run() {
             get_stream_preferences,
             set_stream_preference,
             save_window_size,
+            set_ui_layout,
+            set_eq_settings,
             set_last_station,
             show_track_notification,
             show_update_notification,

@@ -1126,9 +1126,222 @@
       margin-top: 8px;
       min-height: 18px;
     }
+
+    /* ===== Layout modes ===== */
+    body.layout-vertical,
+    body.layout-horizontal {
+      /* markers for JS/CSS */
+    }
+
+    body.layout-vertical .stations-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 103px);
+      justify-content: center;
+      align-content: start;
+      column-gap: 12px;
+      row-gap: 16px;
+      padding: 16px 14px;
+    }
+
+    body.layout-vertical .station-icon {
+      margin: 0 !important;
+    }
+
+    body.layout-horizontal .container {
+      display: grid;
+      grid-template-columns: minmax(280px, 340px) 1fr;
+      grid-template-rows: 1fr auto;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    body.layout-horizontal .current-track-header {
+      grid-column: 1;
+      grid-row: 1;
+      padding: 16px;
+      align-items: stretch;
+      justify-content: stretch;
+      background: rgba(0, 0, 0, 0.28);
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      overflow-y: auto;
+      min-height: 0;
+    }
+
+    body.layout-horizontal .current-track-square {
+      width: 100%;
+      max-width: none;
+      height: 100%;
+      min-height: 420px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    body.layout-horizontal .current-track-cover,
+    body.layout-horizontal .current-track-video,
+    body.layout-horizontal #videocover {
+      flex: 1 1 auto;
+      min-height: 240px;
+      height: auto;
+    }
+
+    body.layout-horizontal .current-track-bottom {
+      position: relative;
+      z-index: 3;
+      margin-top: auto;
+    }
+
+    body.layout-horizontal .player-top-bar {
+      z-index: 4;
+    }
+
+    body.layout-horizontal .content-wrapper {
+      grid-column: 2;
+      grid-row: 1;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    body.layout-horizontal .controls {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+
+    body.layout-horizontal .stations-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, 103px);
+      justify-content: start;
+      align-content: start;
+      column-gap: 12px;
+      row-gap: 16px;
+      padding: 16px 20px;
+    }
+
+    body.layout-horizontal .station-icon {
+      margin: 0 !important;
+    }
+
+    body.layout-horizontal .search-container {
+      display: none;
+    }
+
+    body.layout-horizontal .search-container.visible {
+      display: block;
+    }
+
+    .controls-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .eq-panel-wrap {
+      position: relative;
+    }
+
+    .eq-panel {
+      display: none;
+      position: absolute;
+      bottom: calc(100% + 10px);
+      right: 0;
+      width: 280px;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(20, 16, 40, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      z-index: 50;
+    }
+
+    .eq-panel.visible {
+      display: block;
+    }
+
+    .eq-panel.eq-disabled .eq-bands,
+    .eq-panel.eq-disabled .eq-presets {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    .eq-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .eq-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .eq-preset-btn {
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .eq-preset-btn.active {
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      border-color: transparent;
+    }
+
+    .eq-bands {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .eq-band {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+    }
+
+    .eq-band input[type="range"] {
+      writing-mode: vertical-lr;
+      direction: rtl;
+      width: 18px;
+      height: 110px;
+      appearance: slider-vertical;
+    }
+
+    .eq-band-label {
+      font-size: 10px;
+      opacity: 0.75;
+    }
+
+    .eq-band-value {
+      font-size: 10px;
+      opacity: 0.9;
+      min-height: 14px;
+    }
+
+    .eq-reset-btn {
+      width: 100%;
+      border: none;
+      border-radius: 8px;
+      padding: 8px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+    }
   </style>
 </head>
-<body oncontextmenu="return false;">
+<body class="layout-vertical" oncontextmenu="return false;">
     <div class="container">
       <!-- Current Track Display in Header -->
       <div class="current-track-header" id="currentTrackContainer">
@@ -1224,9 +1437,59 @@
         <input type="range" min="0" max="100" value="50" class="volume-slider" id="volumeSlider">
         <span class="volume-value" id="volumeValue">50%</span>
       </div>
-      <button class="settings-button" id="settingsButton" title="Настройки">
-        ⚙️
-      </button>
+      <div class="controls-actions">
+        <div class="eq-panel-wrap">
+          <button class="settings-button" id="eqToggleBtn" type="button" title="Эквалайзер">🎚</button>
+          <div class="eq-panel" id="eqPanel">
+            <div class="eq-panel-header">
+              <span>Эквалайзер</span>
+              <label class="toggle-switch" title="Включить EQ">
+                <input type="checkbox" id="eqEnabledToggle">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="eq-presets">
+              <button type="button" class="eq-preset-btn" data-eq-preset="flat">Flat</button>
+              <button type="button" class="eq-preset-btn" data-eq-preset="bass">Bass</button>
+              <button type="button" class="eq-preset-btn" data-eq-preset="treble">Treble</button>
+              <button type="button" class="eq-preset-btn" data-eq-preset="pop">Pop</button>
+              <button type="button" class="eq-preset-btn" data-eq-preset="rock">Rock</button>
+            </div>
+            <div class="eq-bands">
+              <div class="eq-band">
+                <span class="eq-band-value" id="eqBandValue0">0 dB</span>
+                <input id="eqBand0" type="range" min="-12" max="12" step="1" value="0">
+                <span class="eq-band-label">60</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-band-value" id="eqBandValue1">0 dB</span>
+                <input id="eqBand1" type="range" min="-12" max="12" step="1" value="0">
+                <span class="eq-band-label">230</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-band-value" id="eqBandValue2">0 dB</span>
+                <input id="eqBand2" type="range" min="-12" max="12" step="1" value="0">
+                <span class="eq-band-label">910</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-band-value" id="eqBandValue3">0 dB</span>
+                <input id="eqBand3" type="range" min="-12" max="12" step="1" value="0">
+                <span class="eq-band-label">3.6k</span>
+              </div>
+              <div class="eq-band">
+                <span class="eq-band-value" id="eqBandValue4">0 dB</span>
+                <input id="eqBand4" type="range" min="-12" max="12" step="1" value="0">
+                <span class="eq-band-label">14k</span>
+              </div>
+            </div>
+            <button type="button" class="eq-reset-btn" id="eqResetBtn">Reset</button>
+          </div>
+        </div>
+        <button class="settings-button" id="layoutToggleBtn" type="button" title="Горизонтальный вид">▭</button>
+        <button class="settings-button" id="settingsButton" title="Настройки">
+          ⚙️
+        </button>
+      </div>
     </div>
   </div>
   <!-- About Modal -->
@@ -1234,7 +1497,7 @@
     <div class="modal-content">
       <img src="/logo.png" alt="Интырнэт Радиво" class="modal-logo">
       <h2 class="modal-title">Интырнэт Радиво</h2>
-      <div class="modal-version">Версия 1.2.2</div>
+      <div class="modal-version" id="appVersion">Версия …</div>
       <p class="modal-description">
         Приложение для прослушивания интернет-радиостанций AMG Radio и 101.ru.
         Поддержка HLS и MP3 потоков, уведомления о треках, избранные станции.

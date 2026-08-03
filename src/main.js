@@ -28,6 +28,20 @@ import {
   installAvailableUpdate,
   startUpdateChecker
 } from './services/updateService.js';
+import {
+  applyLayoutClass,
+  persistCurrentLayoutSize,
+  restoreLayoutFromSettings,
+  shouldIgnoreResizeSave,
+  toggleLayout
+} from './services/layoutService.js';
+import {
+  attachEqualizer,
+  detachEqualizer,
+  initEqPanelHandlers,
+  loadEqFromSettings,
+  setEqOutputVolume
+} from './services/equalizerService.js';
 
 /** @type {'volna' | 'legacy'} */
 const AMG_BACKEND = 'volna';
@@ -395,6 +409,7 @@ function pauseBackgroundVideo() {
 
 function resetAudio() {
   hlsPlayer = destroyHlsPlayer(hlsPlayer);
+  detachEqualizer();
 
   if (!audio) return;
   try {
@@ -410,6 +425,15 @@ function resetAudio() {
   audio.onended = null;
   audio.onerror = null;
   audio = null;
+}
+
+function applyPlaybackVolume(volumePercent) {
+  const ratio = Math.max(0, Math.min(100, Number(volumePercent) || 0)) / 100;
+  setEqOutputVolume(ratio);
+  if (audio && audio.volume !== 1) {
+    // EQ не подключен - обычная громкость элемента
+    audio.volume = ratio;
+  }
 }
 
 /**
@@ -1582,7 +1606,10 @@ window.playStation = async function(index) {
 
   // Создаем новый аудио элемент
   audio = new Audio();
-  audio.volume = volumeSlider ? volumeSlider.value / 100 : 0.5;
+  const initialVolume = volumeSlider ? volumeSlider.value / 100 : 0.5;
+  audio.volume = initialVolume;
+  attachEqualizer(audio);
+  applyPlaybackVolume(volumeSlider ? volumeSlider.value : 50);
 
   let volnaPlayData = null;
   if (AMG_BACKEND === 'volna' && isAmgStation(station)) {
@@ -1801,10 +1828,10 @@ async function loadSettings() {
     if (volumeSlider && volumeValue && settings.volume !== undefined) {
       volumeSlider.value = settings.volume;
       volumeValue.textContent = `${settings.volume}%`;
-      if (audio) {
-        audio.volume = settings.volume / 100;
-      }
+      applyPlaybackVolume(settings.volume);
     }
+
+    loadEqFromSettings(settings);
 
     // Загружаем избранные станции (теперь это полные объекты RadioStation)
     if (settings.favorite_stations && Array.isArray(settings.favorite_stations)) {
@@ -1902,9 +1929,7 @@ async function initControls() {
       if (volumeValue) {
         volumeValue.textContent = `${volume}%`;
       }
-      if (audio) {
-        audio.volume = volume / 100;
-      }
+      applyPlaybackVolume(volume);
 
       // Сохраняем громкость
       try {
@@ -1946,7 +1971,7 @@ window.switchTab = function(tab) {
   const searchContainer = document.getElementById('searchContainer');
   const searchInput = document.getElementById('searchInput');
 
-  if (stationsList) stationsList.style.display = 'flex';
+  if (stationsList) stationsList.style.display = '';
   if (settingsPage) settingsPage.style.display = 'none';
   if (settingsButton) settingsButton.classList.remove('active');
 
@@ -2482,47 +2507,59 @@ function initApp() {
       updateWindowTitle('');
     }
 
-    // Восстанавливаем размер окна из настроек
-    restoreWindowSize();
+    // Восстанавливаем layout и размер окна из настроек
+    restoreLayoutAndSize();
 
     // Добавляем обработчик изменения размера окна
     setupWindowResizeHandler();
     initSettingsHandlers();
+    initLayoutAndEqControls();
   }, 100);
 }
 
-// Восстановление размера окна из настроек
-async function restoreWindowSize() {
+async function refreshAppVersionLabel() {
+  const el = document.getElementById('appVersion');
+  if (!el) return;
+  try {
+    const { getVersion } = await import('@tauri-apps/api/app');
+    const version = await getVersion();
+    el.textContent = `Версия ${version}`;
+  } catch {
+    el.textContent = 'Версия —';
+  }
+}
+
+function initLayoutAndEqControls() {
+  initEqPanelHandlers();
+  const layoutBtn = document.getElementById('layoutToggleBtn');
+  layoutBtn?.addEventListener('click', async () => {
+    await toggleLayout();
+  });
+  applyLayoutClass(document.body.classList.contains('layout-horizontal') ? 'horizontal' : 'vertical');
+}
+
+// Восстановление layout + размера окна из настроек
+async function restoreLayoutAndSize() {
   try {
     const settings = await invoke('get_settings');
-    if (settings.window_width && settings.window_height) {
-      await appWindow.setSize({
-        type: 'Logical',
-        width: settings.window_width,
-        height: settings.window_height
-      });
-    }
+    await restoreLayoutFromSettings(settings);
   } catch (error) {
-    console.error('❌ Ошибка восстановления размера окна:', error);
+    console.error('❌ Ошибка восстановления layout/размера окна:', error);
+    applyLayoutClass('vertical');
   }
 }
 
 // Обработчик изменения размера окна с debounce
 let resizeTimeout = null;
 function setupWindowResizeHandler() {
-  // Используем стандартное событие window resize
   window.addEventListener('resize', () => {
-    // Debounce: сохраняем размер только через 500ms после последнего изменения
     if (resizeTimeout) {
       clearTimeout(resizeTimeout);
     }
     resizeTimeout = setTimeout(async () => {
       try {
-        const size = await appWindow.innerSize();
-        await invoke('save_window_size', {
-          width: size.width,
-          height: size.height
-        });
+        if (shouldIgnoreResizeSave()) return;
+        await persistCurrentLayoutSize();
       } catch (error) {
         console.error('❌ Ошибка сохранения размера окна:', error);
       }
@@ -2631,7 +2668,7 @@ function toggleSettingsPage() {
   if (isSettingsVisible) {
     // Закрываем настройки, показываем станции
     settingsPage.style.display = 'none';
-    stationsList.style.display = 'flex';
+    stationsList.style.display = '';
     if (settingsButton) settingsButton.classList.remove('active');
     if (searchContainer && currentTab === 'ru101') {
       searchContainer.classList.add('visible');
@@ -2713,6 +2750,7 @@ window.showAboutModal = function() {
   if (modal) {
     modal.classList.add('visible');
   }
+  refreshAppVersionLabel();
 };
 
 // Слушаем событие от Rust для показа окна "О программе"
