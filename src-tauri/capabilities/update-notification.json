@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "update-notification",
+  "description": "Capabilities for the update toast window",
+  "windows": ["update-notification"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:event:allow-emit",
+    "core:event:default"
+  ]
+}

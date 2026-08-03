@@ -43,6 +43,9 @@ struct AppSettings {
     show_notifications: bool,
     #[serde(default = "default_true")]
     show_station_notifications: bool,
+    /// Не напоминать об обновлении до этого unix timestamp (мс)
+    #[serde(default)]
+    update_snooze_until: Option<i64>,
     /// Избранные станции (полная информация для разных источников)
     favorite_stations: Vec<RadioStation>,
     /// Кэш станций по источникам (ключ: "amg" или "ru101")
@@ -67,6 +70,7 @@ impl Default for AppSettings {
             window_height: None,
             show_notifications: true,
             show_station_notifications: true,
+            update_snooze_until: None,
             favorite_stations: Vec::new(),
             cached_stations: HashMap::new(),
         }
@@ -668,6 +672,112 @@ async fn set_show_station_notifications(
     Ok(())
 }
 
+/// Отложить напоминание об обновлении до unix timestamp (мс). None - сбросить.
+#[tauri::command]
+async fn set_update_snooze_until(
+    snooze_until: Option<i64>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let mut settings = state.settings.write().await;
+    settings.update_snooze_until = snooze_until;
+    settings
+        .save()
+        .map_err(|e| format!("Ошибка сохранения: {}", e))?;
+    Ok(())
+}
+
+/// Показать toast об обновлении (стиль как у уведомлений о треках)
+#[tauri::command]
+async fn show_update_notification(version: String, app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::WebviewUrl;
+        use tauri::WebviewWindowBuilder;
+
+        if let Some(old_window) = app.get_webview_window("update-notification") {
+            let _ = old_window.close();
+        }
+
+        let url = format!(
+            "update-notification.html?version={}&cover={}",
+            urlencoding::encode(&version),
+            urlencoding::encode("logo.png")
+        );
+
+        let window_width = 280.0;
+        let window_height = 260.0;
+
+        if let Ok(notification_window) =
+            WebviewWindowBuilder::new(&app, "update-notification", WebviewUrl::App(url.into()))
+                .title("")
+                .inner_size(window_width, window_height)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .resizable(false)
+                .skip_taskbar(true)
+                .focused(false)
+                .visible(false)
+                .shadow(false)
+                .build()
+        {
+            if let Ok(monitor) = notification_window.primary_monitor() {
+                if let Some(monitor) = monitor {
+                    let screen_size = monitor.size();
+                    let scale_factor = monitor.scale_factor();
+                    let screen_width = (screen_size.width as f64 / scale_factor) as i32;
+                    let screen_height = (screen_size.height as f64 / scale_factor) as i32;
+                    let x = screen_width - (window_width as i32) - 20;
+                    let y = screen_height - (window_height as i32) - 60;
+                    let _ = notification_window.set_position(tauri::LogicalPosition::new(x, y));
+                }
+            }
+
+            let _ = notification_window.show();
+        }
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = version;
+        let _ = app;
+    }
+
+    Ok(())
+}
+
+/// Открыть URL во внешнем браузере
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Разрешены только http(s) URL".to_string());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть URL: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть URL: {}", e))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть URL: {}", e))?;
+    }
+
+    Ok(())
+}
+
 // ==================== RUN ====================
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -840,8 +950,11 @@ pub fn run() {
             save_window_size,
             set_last_station,
             show_track_notification,
+            show_update_notification,
             set_show_notifications,
             set_show_station_notifications,
+            set_update_snooze_until,
+            open_external_url,
             parse_amg_stations,
             parse_ru101_stations,
             get_stations,

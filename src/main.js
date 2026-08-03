@@ -24,6 +24,10 @@ import {
   cancelPendingTrackDisplay,
   scheduleTrackDisplaySync
 } from './services/trackDisplaySync.js';
+import {
+  installAvailableUpdate,
+  startUpdateChecker
+} from './services/updateService.js';
 
 /** @type {'volna' | 'legacy'} */
 const AMG_BACKEND = 'volna';
@@ -2741,9 +2745,9 @@ async function isDesktop() {
 
 window.checkForUpdates = async function() {
   if (!(await isDesktop())) return;
-  const statusEl = document.getElementById('updateStatus');
   const btn = document.getElementById('checkUpdateBtn');
   const setStatus = (text, isError = false) => {
+    const statusEl = document.getElementById('updateStatus');
     if (statusEl) {
       statusEl.textContent = text;
       statusEl.style.color = isError ? '#ff6b6b' : 'rgba(255,255,255,0.9)';
@@ -2751,29 +2755,16 @@ window.checkForUpdates = async function() {
   };
   try {
     if (btn) btn.disabled = true;
-    setStatus('Проверка обновлений...');
-    const { check } = await import('@tauri-apps/plugin-updater');
-    const { relaunch } = await import('@tauri-apps/plugin-process');
-    const update = await check();
-    if (!update) {
-      setStatus('Установлена последняя версия');
-      return;
-    }
-    setStatus(`Доступна версия ${update.version}. Загрузка...`);
-    await update.downloadAndInstall((event) => {
-      if (event.event === 'Finished') setStatus('Установка... Перезапуск.');
-    });
-    await relaunch();
-  } catch (err) {
-    setStatus(err?.message || 'Ошибка проверки обновлений', true);
+    await installAvailableUpdate({ onStatus: setStatus });
   } finally {
     if (btn) btn.disabled = false;
   }
 };
 
-// Показать блок проверки обновлений только на desktop
+// Показать блок проверки обновлений и запустить hourly checker
 (async () => {
   if (!(await isDesktop())) return;
   const updateSection = document.getElementById('updateSection');
   if (updateSection) updateSection.style.display = 'block';
+  await startUpdateChecker();
 })();

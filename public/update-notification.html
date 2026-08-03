@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Обновление</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      border: none;
+      outline: none;
+    }
+
+    .notification {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      border-radius: 16px;
+      overflow: hidden;
+      transform: translateX(100%) scale(0.9);
+      opacity: 0;
+      animation: slideIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .notification.hiding {
+      animation: slideOut 0.3s cubic-bezier(0.5, 0, 0.75, 0) forwards;
+    }
+
+    @keyframes slideIn {
+      0% {
+        transform: translateX(100%) scale(0.9);
+        opacity: 0;
+      }
+      100% {
+        transform: translateX(0) scale(1);
+        opacity: 1;
+      }
+    }
+
+    @keyframes slideOut {
+      0% {
+        transform: translateX(0) scale(1);
+        opacity: 1;
+      }
+      100% {
+        transform: translateX(100%) scale(0.9);
+        opacity: 0;
+      }
+    }
+
+    .cover {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 1;
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+    }
+
+    .cover-placeholder {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 1;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 48px;
+    }
+
+    .info {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      padding: 12px;
+      background: linear-gradient(to top,
+        rgba(0, 0, 0, 0.95) 0%,
+        rgba(0, 0, 0, 0.85) 35%,
+        rgba(0, 0, 0, 0.45) 70%,
+        transparent 100%);
+      z-index: 2;
+    }
+
+    .label {
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.7);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .title {
+      font-size: 15px;
+      font-weight: 800;
+      color: white;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 4px;
+      text-shadow:
+        0 1px 0 rgba(0, 0, 0, 0.8),
+        0 2px 4px rgba(0, 0, 0, 0.8);
+    }
+
+    .artist {
+      font-size: 12px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.92);
+      margin-bottom: 10px;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .btn {
+      flex: 1;
+      border: none;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      color: white;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+      opacity: 0.9;
+    }
+
+    .btn-update {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+
+    .btn-postpone {
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    .snooze {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: rgba(255, 255, 255, 0.85);
+      font-size: 11px;
+      font-weight: 600;
+      user-select: none;
+      cursor: pointer;
+    }
+
+    .snooze input {
+      width: 14px;
+      height: 14px;
+      accent-color: #764ba2;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="notification" id="notification">
+    <div class="cover-placeholder" id="placeholder">⬆️</div>
+    <img class="cover" id="cover" src="" alt="" style="display: none;">
+    <div class="info">
+      <div class="label">Доступно обновление</div>
+      <div class="title" id="title">Новая версия</div>
+      <div class="artist">Можно установить сейчас</div>
+      <div class="actions">
+        <button type="button" class="btn btn-update" id="updateBtn">Обновить</button>
+        <button type="button" class="btn btn-postpone" id="postponeBtn">Отложить</button>
+      </div>
+      <label class="snooze">
+        <input type="checkbox" id="snoozeToday">
+        Сегодня не напоминать
+      </label>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const version = params.get('version') || '';
+    const cover = params.get('cover') || '';
+
+    document.getElementById('title').textContent = version
+      ? `Версия ${version}`
+      : 'Новая версия';
+
+    const coverEl = document.getElementById('cover');
+    const placeholderEl = document.getElementById('placeholder');
+
+    if (cover) {
+      coverEl.onload = () => {
+        coverEl.style.display = 'block';
+        placeholderEl.style.display = 'none';
+      };
+      coverEl.onerror = () => {
+        coverEl.style.display = 'none';
+        placeholderEl.style.display = 'flex';
+      };
+      coverEl.src = cover;
+    }
+
+    async function closeNotification() {
+      const notification = document.getElementById('notification');
+      notification.classList.add('hiding');
+      setTimeout(async () => {
+        try {
+          const { getCurrentWindow } = await import('@tauri-apps/api/window');
+          await getCurrentWindow().close();
+        } catch (e) {
+          window.close();
+        }
+      }, 300);
+    }
+
+    async function emitAction(action) {
+      const snoozeToday = document.getElementById('snoozeToday').checked;
+      try {
+        const { emit } = await import('@tauri-apps/api/event');
+        await emit('update-notification-action', { action, snoozeToday, version });
+      } catch (e) {
+        console.error('emit update-notification-action failed', e);
+      }
+      await closeNotification();
+    }
+
+    document.getElementById('updateBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      emitAction('update');
+    });
+
+    document.getElementById('postponeBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      emitAction('postpone');
+    });
+
+    document.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+  </script>
+</body>
+</html>
