@@ -1,0 +1,12 @@
+---
+description: Версионирование приложения - только патч в линейке 1.5.x
+alwaysApply: true
+---
+
+# Версии
+
+Линейка **1.5.x**. Не поднимать major/minor выше 1.5.
+
+При релизах бампить только третий октет: `1.5.1` → `1.5.2` → `1.5.3` и т.д.
+
+Синхронно обновлять: `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` (и `Cargo.lock` через cargo).

@@ -65,3 +65,6 @@ coverage/
 *.tmp
 *.temp
 .cache/
+
+# Logo drafts (source of truth: logo.png)
+full-logo*.png
