@@ -1,5 +1,7 @@
 import { isHlsUrl } from '../utils/helpers.js';
 import { attachStreamClock, detachStreamClock } from './streamClock.js';
+import { createVolnaHlsLoader } from './hlsProxyLoader.js';
+import { applyNativePlaybackUrl } from './mediaProxyUrl.js';
 
 /**
  * @param {import('hls.js').default|null} hlsPlayer
@@ -83,6 +85,7 @@ export function resumeStreamPlayback({ audio, hlsPlayer }) {
  * @param {import('hls.js').default|null} params.hlsPlayer
  * @param {object|null} params.station
  * @param {Array<{ url: string, kind: 'hls'|'native' }>|null} [params.fallbackOptions]
+ * @param {(info: { reason: string }) => void} [params.onFatalError]
  * @returns {Promise<{ hlsPlayer: import('hls.js').default|null, usesHlsJs: boolean }>}
  */
 export async function playStream({
@@ -91,12 +94,38 @@ export async function playStream({
   audio,
   hlsPlayer,
   station,
-  fallbackOptions = null
+  fallbackOptions = null,
+  onFatalError = null
 }) {
   let nextHlsPlayer = destroyHlsPlayer(hlsPlayer);
   let usesHlsJs = false;
+  let networkRetries = 0;
+  const MAX_NETWORK_RETRIES = 2;
 
   const shouldUseHls = kind === 'hls' || isHlsUrl(url);
+
+  const reportFatal = (reason) => {
+    if (typeof onFatalError === 'function') {
+      onFatalError({ reason });
+      return true;
+    }
+    return false;
+  };
+
+  const fallbackToNative = async (reason) => {
+    if (reportFatal(reason)) return true;
+    nextHlsPlayer = destroyHlsPlayer(nextHlsPlayer);
+    usesHlsJs = false;
+    const nativeFallback = (fallbackOptions || []).find((item) => item.kind === 'native')
+      || (station?.stream_url ? { url: station.stream_url, kind: 'native' } : null);
+    if (nativeFallback?.url) {
+      console.warn(`HLS недоступен (${reason}), переключаюсь на native:`, station?.name || '');
+      await applyNativePlaybackUrl(audio, nativeFallback.url);
+      audio.play().catch(() => {});
+      return true;
+    }
+    return false;
+  };
 
   if (shouldUseHls && typeof Hls !== 'undefined' && Hls.isSupported()) {
     usesHlsJs = true;
@@ -104,10 +133,13 @@ export async function playStream({
       enableWorker: false,
       lowLatencyMode: false,
       backBufferLength: 30,
-      liveSyncDurationCount: 3
+      liveSyncDurationCount: 3,
+      // playlist/сегменты volna.top - через Rust (Origin https://volna.top)
+      loader: createVolnaHlsLoader()
     });
 
     nextHlsPlayer.on(Hls.Events.MANIFEST_PARSED, () => {
+      networkRetries = 0;
       audio.play().catch((err) => {
         console.error('Ошибка воспроизведения HLS:', err);
       });
@@ -118,23 +150,19 @@ export async function playStream({
 
       switch (data.type) {
         case Hls.ErrorTypes.NETWORK_ERROR:
+          if (networkRetries >= MAX_NETWORK_RETRIES) {
+            fallbackToNative('network');
+            break;
+          }
+          networkRetries += 1;
           nextHlsPlayer?.startLoad();
           break;
         case Hls.ErrorTypes.MEDIA_ERROR:
           nextHlsPlayer?.recoverMediaError();
           break;
-        default: {
-          nextHlsPlayer = destroyHlsPlayer(nextHlsPlayer);
-          usesHlsJs = false;
-          const nativeFallback = (fallbackOptions || []).find((item) => item.kind === 'native')
-            || (station?.stream_url ? { url: station.stream_url, kind: 'native' } : null);
-          if (nativeFallback?.url) {
-            console.warn('HLS недоступен, переключаюсь на native:', station?.name || '');
-            audio.src = nativeFallback.url;
-            audio.play().catch(() => {});
-          }
+        default:
+          fallbackToNative(data.type || 'fatal');
           break;
-        }
       }
     });
 
@@ -148,11 +176,18 @@ export async function playStream({
     audio.src = url;
     audio.play().catch((err) => {
       console.error('Ошибка воспроизведения HLS (native):', err);
+      fallbackToNative('native-hls');
     });
     return { hlsPlayer: null, usesHlsJs: false };
   }
 
-  audio.src = url;
+  if (shouldUseHls) {
+    if (await fallbackToNative('no-hls-support')) {
+      return { hlsPlayer: null, usesHlsJs: false };
+    }
+  }
+
+  await applyNativePlaybackUrl(audio, url);
   audio.play().catch((err) => {
     console.error('Ошибка воспроизведения:', err);
   });

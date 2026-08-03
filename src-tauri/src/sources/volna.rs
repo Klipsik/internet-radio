@@ -121,10 +121,32 @@ impl VolnaSource {
         Ok(response.json().await?)
     }
 
+    fn pick_native_stream_url(streams: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+        // Сначала явный mp3, затем любой aac/mp3 ключ (у Вани только "aac 64")
+        const PREFERRED: &[&str] = &["mp3", "mp3 128", "mp3 192", "128", "aac", "aac 64", "aac 96"];
+        for key in PREFERRED {
+            if let Some(url) = streams.get(*key).and_then(|v| v.as_str()) {
+                if !url.is_empty() {
+                    return Some(url.to_string());
+                }
+            }
+        }
+        streams.iter().find_map(|(key, value)| {
+            let lower = key.to_lowercase();
+            if lower.contains("hls") {
+                return None;
+            }
+            if !(lower.contains("mp3") || lower.contains("aac") || lower.parse::<u32>().is_ok()) {
+                return None;
+            }
+            value.as_str().filter(|u| !u.is_empty()).map(|u| u.to_string())
+        })
+    }
+
     fn apply_streams_from_tag(station: &mut RadioStation, json: &serde_json::Value) {
         if let Some(streams) = json.get("stream_url").and_then(|v| v.as_object()) {
-            if let Some(mp3) = streams.get("mp3").and_then(|v| v.as_str()) {
-                station.stream_url = mp3.to_string();
+            if let Some(native) = Self::pick_native_stream_url(streams) {
+                station.stream_url = native;
             }
             if let Some(hls) = streams.get("hls").and_then(|v| v.as_str()) {
                 station.stream_hls = Some(hls.to_string());
@@ -203,12 +225,10 @@ impl RadioSourceTrait for VolnaSource {
             .ok_or("Нет id станции volna")?;
 
         if let Ok(json) = self.fetch_tag_json(id).await {
-            if let Some(mp3) = json
-                .get("stream_url")
-                .and_then(|s| s.get("mp3"))
-                .and_then(|v| v.as_str())
-            {
-                return Ok(mp3.to_string());
+            if let Some(streams) = json.get("stream_url").and_then(|v| v.as_object()) {
+                if let Some(native) = Self::pick_native_stream_url(streams) {
+                    return Ok(native);
+                }
             }
         }
 

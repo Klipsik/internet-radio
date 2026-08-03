@@ -1,3 +1,4 @@
+mod media_proxy;
 mod models;
 mod services;
 mod sources;
@@ -210,6 +211,8 @@ fn get_settings_path() -> Option<PathBuf> {
 struct AppState {
     station_service: Arc<StationService>,
     settings: Arc<RwLock<AppSettings>>,
+    /// База локального streaming proxy для EQ (http://127.0.0.1:PORT)
+    media_proxy_base: Arc<RwLock<Option<String>>>,
     #[cfg(desktop)]
     tray_icon: Arc<tokio::sync::Mutex<Option<tauri::tray::TrayIcon<tauri::Wry>>>>,
 }
@@ -258,6 +261,16 @@ fn get_platform() -> String {
     std::env::consts::OS.to_string()
 }
 
+/// Базовый URL локального media proxy для native потоков при EQ
+#[tauri::command]
+async fn get_media_proxy_base(
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    let base = state.media_proxy_base.read().await;
+    base.clone()
+        .ok_or_else(|| "Media proxy ещё не запущен".to_string())
+}
+
 /// Проксировать видео (скачать полностью и вернуть как base64)
 #[tauri::command]
 async fn proxy_video(video_url: String) -> Result<String, String> {
@@ -293,6 +306,85 @@ async fn proxy_video(video_url: String) -> Result<String, String> {
     let base64_data = base64::engine::general_purpose::STANDARD.encode(&bytes);
 
     Ok(format!("data:{};base64,{}", content_type, base64_data))
+}
+
+#[derive(serde::Serialize)]
+struct ProxiedMediaResponse {
+    status: u16,
+    content_type: String,
+    body_base64: String,
+}
+
+fn media_proxy_headers(url: &str) -> Vec<(String, String)> {
+    let mut headers = vec![(
+        "User-Agent".to_string(),
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            .to_string(),
+    )];
+
+    let is_volna = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .map(|h| h == "hls.volna.top" || h.ends_with(".volna.top") || h == "volna.top")
+        .unwrap_or(false);
+
+    if is_volna {
+        // Без Origin=volna.top CDN отдаёт 403 на /radio_aac/
+        headers.push(("Origin".to_string(), "https://volna.top".to_string()));
+        headers.push(("Referer".to_string(), "https://volna.top/".to_string()));
+    }
+
+    headers
+}
+
+/// Проксировать HLS playlist/сегмент (и любой media URL) через Rust.
+/// Для volna.top подставляет Origin/Referer сайта, чтобы обойти 403 в webview.
+#[tauri::command]
+async fn proxy_media_fetch(url: String) -> Result<ProxiedMediaResponse, String> {
+    if url.is_empty() {
+        return Err("Пустой URL".to_string());
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Разрешены только http(s) URL".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .map_err(|e| format!("Ошибка создания клиента: {}", e))?;
+
+    let mut request = client.get(&url);
+    for (name, value) in media_proxy_headers(&url) {
+        request = request.header(&name, &value);
+    }
+
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка загрузки media: {}", e))?;
+
+    let status = response.status().as_u16();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Ошибка чтения media: {}", e))?;
+
+    use base64::Engine;
+    let body_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+
+    Ok(ProxiedMediaResponse {
+        status,
+        content_type,
+        body_base64,
+    })
 }
 
 /// Получить URL потока для станции (обновляет токен для 101.ru)
@@ -616,18 +708,21 @@ async fn show_track_notification(
     station_name: Option<String>,
     label: Option<String>,
     is_station_notification: Option<bool>,
+    force_show: Option<bool>,
+    kind: Option<String>,
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let settings = state.settings.read().await;
 
+    let force = force_show.unwrap_or(false);
     let is_station = is_station_notification.unwrap_or(false);
-    if is_station {
-        if !settings.show_station_notifications {
-            return Ok(());
-        }
-    } else {
-        if !settings.show_notifications {
+    if !force {
+        if is_station {
+            if !settings.show_station_notifications {
+                return Ok(());
+            }
+        } else if !settings.show_notifications {
             return Ok(());
         }
     }
@@ -668,14 +763,16 @@ async fn show_track_notification(
         let cover = image_url.unwrap_or_default();
         let station = station_name.unwrap_or_default();
         let lbl = label.unwrap_or_else(|| "Сейчас играет".to_string());
+        let kind_val = kind.unwrap_or_default();
 
         let url = format!(
-            "notification.html?title={}&artist={}&cover={}&station={}&label={}",
+            "notification.html?title={}&artist={}&cover={}&station={}&label={}&kind={}",
             urlencoding::encode(&title),
             urlencoding::encode(&body),
             urlencoding::encode(&cover),
             urlencoding::encode(&station),
-            urlencoding::encode(&lbl)
+            urlencoding::encode(&lbl),
+            urlencoding::encode(&kind_val)
         );
 
         let window_size: i32 = 200;
@@ -862,6 +959,7 @@ pub fn run() {
     let app_state = AppState {
         station_service: Arc::new(StationService::new()),
         settings: Arc::new(RwLock::new(settings)),
+        media_proxy_base: Arc::new(RwLock::new(None)),
         #[cfg(desktop)]
         tray_icon: Arc::new(tokio::sync::Mutex::new(None)),
     };
@@ -889,6 +987,7 @@ pub fn run() {
     let tray_icon_state_for_setup = app_state.tray_icon.clone();
     #[cfg(not(desktop))]
     let tray_icon_state_for_setup = ();
+    let media_proxy_base_for_setup = app_state.media_proxy_base.clone();
 
     let builder = {
         let b = tauri::Builder::default();
@@ -915,6 +1014,18 @@ pub fn run() {
             }
 
             let app_handle = app.app_handle();
+            let proxy_state = media_proxy_base_for_setup.clone();
+            tauri::async_runtime::spawn(async move {
+                match media_proxy::start_media_proxy().await {
+                    Ok(base) => {
+                        *proxy_state.write().await = Some(base);
+                    }
+                    Err(e) => {
+                        eprintln!("Не удалось запустить media EQ proxy: {}", e);
+                    }
+                }
+            });
+
             #[cfg(desktop)]
             let tray_icon_for_tray = tray_icon_state_for_setup.clone();
 
@@ -1011,7 +1122,9 @@ pub fn run() {
             get_cached_stations,
             get_stream_url,
             get_platform,
+            get_media_proxy_base,
             proxy_video,
+            proxy_media_fetch,
             update_station_metadata,
             get_favorites,
             toggle_favorite,

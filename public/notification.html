@@ -150,6 +150,30 @@
       margin-top: 4px;
     }
 
+    .close-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      z-index: 4;
+      width: 28px;
+      height: 28px;
+      border: none;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.55);
+      color: white;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+
+    .close-btn:hover {
+      background: rgba(0, 0, 0, 0.75);
+    }
+
     .progress-bar {
       position: absolute;
       bottom: 0;
@@ -179,6 +203,7 @@
 </head>
 <body>
   <div class="notification" id="notification">
+    <button type="button" class="close-btn" id="closeBtn" title="Закрыть" aria-label="Закрыть">×</button>
     <div class="cover-placeholder" id="placeholder">🎵</div>
     <img class="cover" id="cover" src="" alt="" style="display: none;">
     <div class="info">
@@ -197,6 +222,7 @@
     const station = params.get('station') || '';
     const cover = params.get('cover') || '';
     const label = params.get('label') || 'Далее в эфире';
+    const kind = params.get('kind') || '';
 
     document.getElementById('title').textContent = title;
     document.getElementById('artist').textContent = artist;
@@ -205,6 +231,10 @@
 
     const coverEl = document.getElementById('cover');
     const placeholderEl = document.getElementById('placeholder');
+
+    if (kind === 'stream_error') {
+      placeholderEl.textContent = '📡';
+    }
 
     if (cover) {
       coverEl.onload = () => {
@@ -232,6 +262,11 @@
     }
 
     setTimeout(closeNotification, 4500);
+
+    document.getElementById('closeBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeNotification();
+    });
 
     document.getElementById('notification').addEventListener('click', closeNotification);
 

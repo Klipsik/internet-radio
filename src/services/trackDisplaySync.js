@@ -2,6 +2,8 @@ import { getStreamNowMs, isStreamClockActive } from './streamClock.js';
 
 const SYNC_TOLERANCE_MS = 400;
 const SYNC_POLL_MS = 200;
+/** Если clock так и не появился - не держим обложку/трек бесконечно */
+const CLOCK_GRACE_MS = 2500;
 /** Макс. ожидание: буфер HLS + длинный трек */
 const MAX_SYNC_WAIT_MS = 180000;
 
@@ -34,11 +36,18 @@ export function scheduleTrackDisplaySync({ startAtMs, apply, immediatePreview })
   }
 
   const startedAt = Date.now();
+  let sawStreamNow = false;
 
   const attempt = () => {
     const streamNow = getStreamNowMs();
 
     if (streamNow == null) {
+      // HLS clock не стартовал (403/битый плейлист) - не ждём 3 минуты
+      if (!sawStreamNow && Date.now() - startedAt >= CLOCK_GRACE_MS) {
+        cancelPendingTrackDisplay();
+        apply();
+        return;
+      }
       if (Date.now() - startedAt >= MAX_SYNC_WAIT_MS) {
         cancelPendingTrackDisplay();
         apply();
@@ -46,6 +55,7 @@ export function scheduleTrackDisplaySync({ startAtMs, apply, immediatePreview })
       return;
     }
 
+    sawStreamNow = true;
     const delta = startAtMs - streamNow;
 
     if (delta <= SYNC_TOLERANCE_MS) {

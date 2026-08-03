@@ -36,12 +36,28 @@ import {
   toggleLayout
 } from './services/layoutService.js';
 import {
-  attachEqualizer,
-  detachEqualizer,
+  bindPlaybackAudio,
+  clearPlaybackAudio,
+  ensureEqAttached,
   initEqPanelHandlers,
   loadEqFromSettings,
-  setEqOutputVolume
+  setEqOutputVolume,
+  setEqPlaybackRestartHandler
 } from './services/equalizerService.js';
+import { getMediaProxyBase } from './services/mediaProxyUrl.js';
+import {
+  bindPlaybackMedia,
+  bumpPlaybackGeneration,
+  clearPlaybackMediaBinding,
+  getPlaybackStatus,
+  setPlaybackStatus
+} from './services/playbackStatus.js';
+import {
+  armStreamWatchdog,
+  disarmStreamWatchdog,
+  handleStreamFailure,
+  patchStreamWatchdog
+} from './services/streamWatchdog.js';
 
 /** @type {'volna' | 'legacy'} */
 const AMG_BACKEND = 'volna';
@@ -409,7 +425,9 @@ function pauseBackgroundVideo() {
 
 function resetAudio() {
   hlsPlayer = destroyHlsPlayer(hlsPlayer);
-  detachEqualizer();
+  clearPlaybackAudio();
+  clearPlaybackMediaBinding();
+  disarmStreamWatchdog();
 
   if (!audio) return;
   try {
@@ -733,8 +751,12 @@ async function applyVolnaTrackMetadata(data, station, options = {}) {
     startAtMs: metadata.startAtMs,
     immediatePreview: () => {
       if (options.isStationStart) {
+        // Сразу показываем трек/обложку при старте станции (не ждём HLS clock)
+        updateCurrentTrackDisplay({
+          ...trackInfo,
+          isPlaying: Boolean(audio && !audio.paused)
+        }, Boolean(options.withAnimation));
         if (metadata.listeners != null) {
-          currentTrackInfo.listeners = metadata.listeners;
           updateLiveStatsDisplay();
         }
         return;
@@ -1026,8 +1048,14 @@ function updateTrackPlayingState(isPlaying) {
   if (!currentTrackInfo.station) return;
   currentTrackInfo.isPlaying = isPlaying;
   const equaliser = document.getElementById('equaliser');
+  const status = getPlaybackStatus();
   if (equaliser) {
-    equaliser.style.display = isPlaying ? 'flex' : 'none';
+    // Spinner и equaliser взаимоисключающие
+    if (status === 'buffering' || status === 'reconnecting') {
+      equaliser.style.display = 'none';
+    } else {
+      equaliser.style.display = isPlaying ? 'flex' : 'none';
+    }
   }
   updateMediaSessionMetadata(currentTrackInfo);
 }
@@ -1383,7 +1411,10 @@ function updateCurrentTrackDisplay(trackInfo, withAnimation = false) {
 
     // Обновляем статус воспроизведения
     if (equaliser) {
-      if (trackInfo.isPlaying) {
+      const status = getPlaybackStatus();
+      if (status === 'buffering' || status === 'reconnecting') {
+        equaliser.style.display = 'none';
+      } else if (trackInfo.isPlaying) {
         equaliser.style.display = 'flex';
       } else {
         equaliser.style.display = 'none';
@@ -1606,10 +1637,18 @@ window.playStation = async function(index) {
 
   // Создаем новый аудио элемент
   audio = new Audio();
-  const initialVolume = volumeSlider ? volumeSlider.value / 100 : 0.5;
-  audio.volume = initialVolume;
-  attachEqualizer(audio);
+  bindPlaybackAudio(audio);
   applyPlaybackVolume(volumeSlider ? volumeSlider.value : 50);
+
+  const playbackGen = bumpPlaybackGeneration();
+  setPlaybackStatus('buffering', playbackGen);
+  bindPlaybackMedia(audio, {
+    generation: playbackGen,
+    userPaused: () => Boolean(audio?.paused),
+    onFatalError: () => {
+      handleStreamFailure({ reason: 'audio-error' });
+    }
+  });
 
   let volnaPlayData = null;
   if (AMG_BACKEND === 'volna' && isAmgStation(station)) {
@@ -1688,15 +1727,42 @@ window.playStation = async function(index) {
   currentStation = station;
   showStationPlaybackShell(station, { withAnimation: false });
 
+  const onFatalError = (info) => {
+    handleStreamFailure(info || { reason: 'stream-fatal' });
+  };
+
+  armStreamWatchdog({
+    generation: playbackGen,
+    audio,
+    hlsPlayer,
+    station,
+    url: streamUrl,
+    kind: streamKind,
+    formatId: activeStreamFormatId,
+    options: fallbackOptions || station.streamOptions || [],
+    setHlsPlayer: (player) => {
+      hlsPlayer = player;
+    },
+    onFormatChanged: async (formatId) => {
+      activeStreamFormatId = formatId;
+      await saveStreamPreference(station.id, formatId);
+      updateStreamSelectorUI(station, activeStreamFormatId);
+    }
+  });
+
   const playback = await playStream({
     url: streamUrl,
     kind: streamKind,
     audio,
     hlsPlayer,
     station,
-    fallbackOptions
+    fallbackOptions,
+    onFatalError
   });
   hlsPlayer = playback.hlsPlayer;
+  patchStreamWatchdog({ hlsPlayer: playback.hlsPlayer });
+  // EQ после src/attachMedia - иначе AAC + crossOrigin/ранний MES даёт тишину
+  ensureEqAttached();
 
   // Обновляем информацию о текущей композиции
   if (volnaPlayData && AMG_BACKEND === 'volna') {
@@ -1727,22 +1793,11 @@ window.playStation = async function(index) {
   // Показываем уведомление о смене станции
   showStationNotification(station);
 
-  // Обработчик ошибок аудио
-  audio.onerror = (e) => {
-    const error = audio.error;
-    const errorMessages = {
-      1: 'MEDIA_ERR_ABORTED - загрузка прервана',
-      2: 'MEDIA_ERR_NETWORK - сетевая ошибка',
-      3: 'MEDIA_ERR_DECODE - ошибка декодирования',
-      4: 'MEDIA_ERR_SRC_NOT_SUPPORTED - формат не поддерживается'
-    };
-    console.error('❌ Ошибка аудио:', errorMessages[error?.code] || 'Неизвестная ошибка', 'URL:', streamUrl);
-  };
-
   // Воспроизводим сразу только если hls.js не управляет воспроизведением
   if (!playback.usesHlsJs) {
     audio.play().catch(err => {
       console.error('❌ Ошибка воспроизведения:', err, 'URL:', streamUrl);
+      handleStreamFailure({ reason: 'play-rejected' });
     });
   }
 
@@ -2530,6 +2585,19 @@ async function refreshAppVersionLabel() {
 }
 
 function initLayoutAndEqControls() {
+  getMediaProxyBase().catch(() => {});
+  setEqPlaybackRestartHandler(async () => {
+    if (!currentStation) {
+      ensureEqAttached();
+      return;
+    }
+    const index = stations.findIndex((item) => item.id === currentStation.id);
+    if (index >= 0) {
+      await playStation(index);
+      return;
+    }
+    ensureEqAttached();
+  });
   initEqPanelHandlers();
   const layoutBtn = document.getElementById('layoutToggleBtn');
   layoutBtn?.addEventListener('click', async () => {

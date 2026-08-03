@@ -1,6 +1,11 @@
 /**
  * Desktop EQ через Web Audio API.
  * Источник: HTMLAudioElement (+ hls.js).
+ *
+ * MediaElementSource подключаем только когда EQ включён.
+ * Не ставим crossOrigin: на живых AAC (Icecast/AMG) в WebKit
+ * это ломает воспроизведение; без атрибута MES на Linux/WebKit
+ * продолжает отдавать звук в граф.
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -26,12 +31,18 @@ let filters = [];
 let outputGain = null;
 /** @type {HTMLAudioElement|null} */
 let attachedAudio = null;
+/** @type {HTMLAudioElement|null} */
+let playbackAudio = null;
+/** @type {number} 0..1 */
+let uiVolume = 0.5;
 let enabled = false;
 let available = true;
 /** @type {number[]} */
 let bands = [0, 0, 0, 0, 0];
 /** @type {string} */
 let preset = 'flat';
+/** @type {null | (() => void | Promise<void>)} */
+let playbackRestartHandler = null;
 
 function ensureContext() {
   if (!audioContext) {
@@ -72,6 +83,43 @@ function connectChain(src, filterNodes, gain) {
   gain.connect(audioContext.destination);
 }
 
+function applyElementVolume() {
+  if (!playbackAudio) return;
+  if (sourceNode && outputGain) {
+    outputGain.gain.value = uiVolume;
+    playbackAudio.volume = 1;
+  } else {
+    playbackAudio.volume = uiVolume;
+  }
+}
+
+/**
+ * Запомнить текущий audio. Граф EQ не создаём здесь -
+ * сначала должен быть src (см. ensureEqAttached).
+ * @param {HTMLAudioElement} audio
+ */
+export function bindPlaybackAudio(audio) {
+  playbackAudio = audio || null;
+  available = true;
+  detachEqualizer();
+  if (!playbackAudio) {
+    syncUi();
+    return false;
+  }
+  applyElementVolume();
+  syncUi();
+  return true;
+}
+
+/**
+ * Подключить EQ после назначения src / attachMedia (HLS).
+ * Вызывать из playStation после playStream.
+ */
+export function ensureEqAttached() {
+  if (!enabled || !playbackAudio) return false;
+  return attachEqualizer(playbackAudio);
+}
+
 /**
  * @param {HTMLAudioElement} audio
  */
@@ -80,29 +128,38 @@ export function attachEqualizer(audio) {
   const ctx = ensureContext();
   if (!ctx) return false;
 
+  if (sourceNode && attachedAudio === audio) {
+    applyEnabledState();
+    applyElementVolume();
+    return true;
+  }
+
   detachEqualizer();
 
   try {
-    // MediaElementSource можно создать только один раз на элемент
     sourceNode = ctx.createMediaElementSource(audio);
     filters = buildFilters(ctx);
     outputGain = ctx.createGain();
-    outputGain.gain.value = 1;
+    outputGain.gain.value = uiVolume;
     connectChain(sourceNode, filters, outputGain);
     attachedAudio = audio;
+    playbackAudio = audio;
     audio.volume = 1;
     applyEnabledState();
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
+    syncUi();
     return true;
   } catch (err) {
     console.warn('EQ недоступен для этого потока:', err);
-    available = false;
+    // Не блокируем EQ навсегда - на следующей станции попробуем снова
     sourceNode = null;
     filters = [];
     outputGain = null;
     attachedAudio = null;
+    applyElementVolume();
+    syncUi();
     return false;
   }
 }
@@ -127,6 +184,11 @@ export function detachEqualizer() {
   attachedAudio = null;
 }
 
+export function clearPlaybackAudio() {
+  detachEqualizer();
+  playbackAudio = null;
+}
+
 function applyEnabledState() {
   if (!filters.length) return;
   filters.forEach((filter, i) => {
@@ -135,11 +197,32 @@ function applyEnabledState() {
 }
 
 /**
+ * При включении EQ mid-play native поток нужно перезапустить через proxy.
+ * @param {null | (() => void | Promise<void>)} handler
+ */
+export function setEqPlaybackRestartHandler(handler) {
+  playbackRestartHandler = handler;
+}
+
+/**
  * @param {boolean} value
  */
 export function setEqEnabled(value) {
+  const turningOn = !!value && !enabled;
   enabled = !!value;
+
+  if (turningOn && playbackAudio) {
+    // Перезапуск станции: native пойдёт через CORS-proxy, затем ensureEqAttached
+    persist();
+    syncUi();
+    Promise.resolve()
+      .then(() => playbackRestartHandler?.())
+      .catch((err) => console.warn('EQ restart failed:', err));
+    return;
+  }
+
   applyEnabledState();
+  applyElementVolume();
   persist();
   syncUi();
 }
@@ -153,7 +236,7 @@ export function isEqAvailable() {
 }
 
 /**
- * @param {number[]} nextBands gains in dB
+ * @param {number[]} nextBands
  * @param {string} [presetName]
  */
 export function setEqBands(nextBands, presetName = 'custom') {
@@ -179,13 +262,8 @@ export function applyEqPreset(name) {
  * @param {number} volume 0..1
  */
 export function setEqOutputVolume(volume) {
-  const v = Math.max(0, Math.min(1, volume));
-  if (outputGain && available && attachedAudio) {
-    outputGain.gain.value = v;
-    attachedAudio.volume = 1;
-  } else if (attachedAudio) {
-    attachedAudio.volume = v;
-  }
+  uiVolume = Math.max(0, Math.min(1, volume));
+  applyElementVolume();
 }
 
 export function getEqState() {

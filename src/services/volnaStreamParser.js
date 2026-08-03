@@ -309,5 +309,6 @@ export default {
   applyLegacyStreamFields,
   normalizeStreamId,
   formatStreamLabel,
-  detectStreamKind
+  detectStreamKind,
+  pickStreamOption
 };
