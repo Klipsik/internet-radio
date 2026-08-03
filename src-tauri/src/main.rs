@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    intyrnet_radivo_lib::run();
+    internet_radio_lib::run();
 }

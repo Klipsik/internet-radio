@@ -1,7 +1,7 @@
 {
-  "name": "radio-app",
-  "version": "1.4.2",
-  "description": "Интырнэт Радиво - приложение для прослушивания радио",
+  "name": "internet-radio",
+  "version": "1.5.0",
+  "description": "Интернет радио - приложение для прослушивания радио",
   "type": "module",
   "scripts": {
     "dev": "vite",

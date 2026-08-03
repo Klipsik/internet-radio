@@ -746,7 +746,7 @@ async fn show_track_notification(
             tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
             let tray_guard = tray_icon_state_reset.lock().await;
             if let Some(ref tray) = *tray_guard {
-                let _ = tray.set_tooltip(Some("Интырнэт Радиво"));
+                let _ = tray.set_tooltip(Some("Интернет радио"));
             }
         });
     }
@@ -1057,7 +1057,7 @@ pub fn run() {
 
                     let tray = TrayIconBuilder::with_id("main-tray")
                         .icon(app.default_window_icon().unwrap().clone())
-                        .tooltip("Интырнэт Радиво")
+                        .tooltip("Интернет радио")
                         .menu(&menu)
                         .on_menu_event(move |app, event| match event.id().as_ref() {
                             "show" => {

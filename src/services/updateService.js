@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const SNOOZE_MS = 24 * 60 * 60 * 1000;
-const RELEASES_URL = 'https://github.com/Klipsik/intyrnet-radivo/releases/latest';
+const RELEASES_URL = 'https://github.com/Klipsik/internet-radio/releases/latest';
 
 /** @type {ReturnType<typeof setInterval>|null} */
 let checkTimer = null;
@@ -47,7 +47,7 @@ export function formatUpdaterError(err) {
 function humanizeUpdaterMessage(message) {
   const lower = message.toLowerCase();
   if (lower.includes('invalid updater binary format')) {
-    return 'Автообновление не смогло поставить пакет (часто на старом .deb). Скачайте 1.4.2+ вручную с Releases - дальше обновления заработают.';
+    return 'Автообновление не смогло поставить пакет (часто на старом .deb). Скачайте 1.5.0+ вручную с Releases - дальше обновления заработают.';
   }
   if (lower.includes('could not fetch') || lower.includes('network') || lower.includes('error sending request')) {
     return 'Не удалось проверить обновления (сеть). Откройте Releases вручную.';

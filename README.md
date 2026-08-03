@@ -1,7 +1,7 @@
-# 📻 Интырнэт Радиво
+# 📻 Интернет радио
 
 <p align="center">
-  <img src="logo.png" alt="Интырнэт Радиво" width="128" height="128">
+  <img src="logo.png" alt="Интернет радио" width="128" height="128">
 </p>
 
 <p align="center">
@@ -35,17 +35,17 @@
 
 ### Готовые сборки
 
-Скачайте последнюю версию для вашей платформы из [Releases](https://github.com/Klipsik/intyrnet-radivo/releases):
+Скачайте последнюю версию для вашей платформы из [Releases](https://github.com/Klipsik/internet-radio/releases):
 
 | Платформа | Формат | Файл |
 |-----------|--------|------|
-| **Windows** | Установщик NSIS | `intyrnet-radivo_x.x.x_x64-setup.exe` |
-| **Windows** | MSI | `intyrnet-radivo_x.x.x_x64_en-US.msi` |
-| **Linux** | DEB (Debian/Ubuntu) | `intyrnet-radivo_x.x.x_amd64.deb` |
-| **Linux** | RPM (Fedora/RHEL) | `intyrnet-radivo-x.x.x-1.x86_64.rpm` |
-| **Linux** | AppImage (универсальный) | `intyrnet-radivo_x.x.x_amd64.AppImage` |
-| **macOS** | DMG (Apple Silicon) | `intyrnet-radivo_x.x.x_aarch64.dmg` |
-| **macOS** | DMG (Intel) | `intyrnet-radivo_x.x.x_x64.dmg` |
+| **Windows** | Установщик NSIS | `internet-radio_x.x.x_x64-setup.exe` |
+| **Windows** | MSI | `internet-radio_x.x.x_x64_en-US.msi` |
+| **Linux** | DEB (Debian/Ubuntu) | `internet-radio_x.x.x_amd64.deb` |
+| **Linux** | RPM (Fedora/RHEL) | `internet-radio-x.x.x-1.x86_64.rpm` |
+| **Linux** | AppImage (универсальный) | `internet-radio_x.x.x_amd64.AppImage` |
+| **macOS** | DMG (Apple Silicon) | `internet-radio_x.x.x_aarch64.dmg` |
+| **macOS** | DMG (Intel) | `internet-radio_x.x.x_x64.dmg` |
 
 ### Системные требования
 

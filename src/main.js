@@ -381,7 +381,7 @@ const streamPreferences = new Map();
 let activeStreamFormatId = null;
 
 function updateWindowTitle(stationName) {
-  const title = stationName || 'Интырнэт Радиво';
+  const title = stationName || 'Интернет радио';
   appWindow.setTitle(title).catch(() => {});
   document.title = title;
 }
@@ -482,7 +482,7 @@ function updateMediaSessionMetadata(trackInfo) {
 
   const title = trackInfo.title || 'Прямой эфир';
   const artist = trackInfo.artist || '';
-  const stationName = trackInfo.station?.name || 'Интырнэт Радиво';
+  const stationName = trackInfo.station?.name || 'Интернет радио';
   const album = stationName;
 
   try {
