@@ -1,6 +1,6 @@
 [package]
 name = "internet-radio"
-version = "1.5.3"
+version = "1.5.4"
 description = "Интернет радио - приложение для прослушивания радио"
 authors = ["Radio App"]
 license = ""
