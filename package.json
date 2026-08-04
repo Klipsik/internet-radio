@@ -1,6 +1,6 @@
 {
   "name": "internet-radio",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Интернет радио - приложение для прослушивания радио",
   "type": "module",
   "scripts": {

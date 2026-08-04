@@ -25,17 +25,64 @@
 
     body.platform-android {
       padding-top: env(safe-area-inset-top, 0);
-      padding-bottom: env(safe-area-inset-bottom, 0);
       padding-left: env(safe-area-inset-left, 0);
       padding-right: env(safe-area-inset-right, 0);
+      /* bottom inset на controls, не на body: иначе 100vh режет панель */
+      padding-bottom: 0;
+    }
+
+    body.platform-android .container {
+      height: 100dvh;
+      max-height: 100dvh;
+      box-sizing: border-box;
+    }
+
+    /* Нижняя панель выше системной жестовой полоски Android */
+    body.platform-android .controls {
+      padding-top: 12px;
+      padding-left: 16px;
+      padding-right: 16px;
+      padding-bottom: calc(18px + max(24px, env(safe-area-inset-bottom, 0px)));
     }
 
     body.platform-android .tab-button,
-    body.platform-android .favorite-button-icon,
     body.platform-android .play-button,
     body.platform-android .settings-button {
       min-height: 44px;
       min-width: 44px;
+    }
+
+    /*
+      Избранное: маленькая зона только в углу плитки.
+      Не ставить min 44px - иначе невидимая кнопка перекрывает центр и ловит tap.
+    */
+    body.platform-android .favorite-button-icon {
+      top: 0;
+      right: 0;
+      width: 28px;
+      height: 28px;
+      min-width: 28px;
+      min-height: 28px;
+      max-width: 28px;
+      max-height: 28px;
+      font-size: 15px;
+      opacity: 0.55;
+      padding: 0;
+      margin: 0;
+      border-radius: 0 18px 0 10px;
+      align-items: flex-start;
+      justify-content: flex-end;
+      line-height: 1;
+    }
+
+    body.platform-android .favorite-button-icon.favorited {
+      opacity: 1;
+    }
+
+    body.platform-android .favorite-button-icon:not(.favorited) {
+      /* видима слабо, чтобы можно было добавить; зона только угол */
+      opacity: 0.4;
+      pointer-events: auto;
     }
 
     /* Landscape на телефоне: компактнее, без desktop min-width окна */
