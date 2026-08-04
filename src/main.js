@@ -15,6 +15,7 @@ import {
 } from './services/volnaStreamParser.js';
 import {
   destroyHlsPlayer,
+  initPlaybackBackend,
   pauseStreamPlayback,
   playStream,
   resumeStreamPlayback
@@ -30,11 +31,13 @@ import {
 } from './services/updateService.js';
 import {
   applyLayoutClass,
+  bindAndroidOrientationLayout,
   persistCurrentLayoutSize,
   restoreLayoutFromSettings,
   shouldIgnoreResizeSave,
   toggleLayout
 } from './services/layoutService.js';
+import { isAndroid, isDesktop as isDesktopPlatform } from './utils/platform.js';
 import {
   bindPlaybackAudio,
   clearPlaybackAudio,
@@ -472,6 +475,40 @@ function initMediaSession() {
       pauseBackgroundVideo();
     }
   });
+
+  try {
+    navigator.mediaSession.setActionHandler('previoustrack', () => {
+      playAdjacentFavorite(-1);
+    });
+    navigator.mediaSession.setActionHandler('nexttrack', () => {
+      playAdjacentFavorite(1);
+    });
+  } catch {
+    // некоторые платформы не поддерживают
+  }
+}
+
+/**
+ * Переключить соседнюю станцию в избранном (циклически).
+ * @param {1|-1} direction
+ */
+async function playAdjacentFavorite(direction) {
+  const list = Array.isArray(favoriteStations) ? favoriteStations : [];
+  if (list.length === 0) return;
+
+  let idx = 0;
+  if (currentStation?.id) {
+    const found = list.indexOf(currentStation.id);
+    if (found >= 0) idx = found;
+  }
+
+  const nextIdx = (idx + direction + list.length) % list.length;
+  const nextId = list[nextIdx];
+  if (!nextId) return;
+
+  if (typeof window.playStationById === 'function') {
+    await window.playStationById(nextId);
+  }
 }
 
 /**
@@ -1757,12 +1794,21 @@ window.playStation = async function(index) {
     hlsPlayer,
     station,
     fallbackOptions,
-    onFatalError
+    onFatalError,
+    metadata: {
+      title: 'Прямой эфир',
+      artist: station.name,
+      artworkUrl: station.logo || station.image || station.cover || undefined
+    }
   });
   hlsPlayer = playback.hlsPlayer;
   patchStreamWatchdog({ hlsPlayer: playback.hlsPlayer });
   // EQ после src/attachMedia - иначе AAC + crossOrigin/ранний MES даёт тишину
-  ensureEqAttached();
+  if (!(await isAndroid())) {
+    ensureEqAttached();
+  } else {
+    setPlaybackStatus('playing', playbackGen);
+  }
 
   // Обновляем информацию о текущей композиции
   if (volnaPlayData && AMG_BACKEND === 'volna') {
@@ -2517,10 +2563,37 @@ function cleanupDrag() {
 }
 
 // Инициализация - ждем загрузки DOM
-function initApp() {
+async function initApp() {
   initVolnaWebSocket();
   initControls();
   initMediaSession();
+
+  await initPlaybackBackend({
+    onAction: (action) => {
+      if (action === 'next') playAdjacentFavorite(1);
+      else if (action === 'previous') playAdjacentFavorite(-1);
+    },
+    onState: (state) => {
+      if (!state) return;
+      if (state.status === 'error') {
+        console.warn('Native audio error:', state.error);
+        setPlaybackStatus('error');
+        return;
+      }
+      if (state.buffering || state.status === 'loading') {
+        setPlaybackStatus('buffering');
+      } else if (state.isPlaying || state.status === 'playing') {
+        setPlaybackStatus('playing');
+      } else if (state.status === 'idle') {
+        // paused
+      }
+      if (navigator.mediaSession) {
+        navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
+      }
+    }
+  });
+
+  await applyMobileUiGuards();
 
   // Инициализация вкладок
   document.querySelectorAll('.tab-button').forEach(btn => {
@@ -2637,6 +2710,7 @@ function setupWindowResizeHandler() {
 
 // Показать уведомление о смене станции
 async function showStationNotification(station) {
+  if (await isAndroid()) return;
   try {
     const coverUrl = station.logo || station.cover || '';
     await invoke('show_track_notification', {
@@ -2654,6 +2728,7 @@ async function showStationNotification(station) {
 
 // Показать уведомление о новой песне
 async function showTrackNotification(title, artist, stationName, coverUrl) {
+  if (await isAndroid()) return;
   try {
     // Не показываем уведомление о песне в течение 5 секунд после смены станции
     const timeSinceStationChange = Date.now() - stationChangedAt;
@@ -2839,14 +2914,41 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+/**
+ * Скрыть desktop-only элементы на Android.
+ */
+async function applyMobileUiGuards() {
+  if (!(await isAndroid())) return;
+
+  document.body.classList.add('platform-android');
+
+  const hideIds = [
+    'layoutToggleBtn',
+    'eqToggleBtn',
+    'eqPanel',
+    'updateSection'
+  ];
+  for (const id of hideIds) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  }
+
+  for (const id of ['notificationsToggle', 'stationNotificationsToggle']) {
+    const el = document.getElementById(id);
+    const item = el?.closest('.settings-item');
+    if (item) item.style.display = 'none';
+  }
+
+  document.querySelectorAll('.eq-panel-wrap').forEach((el) => {
+    el.style.display = 'none';
+  });
+
+  await bindAndroidOrientationLayout();
+}
+
 // ========== Auto-update (desktop only) ==========
 async function isDesktop() {
-  try {
-    const platform = await invoke('get_platform');
-    return ['linux', 'windows', 'darwin'].includes(platform);
-  } catch {
-    return false;
-  }
+  return isDesktopPlatform();
 }
 
 window.checkForUpdates = async function() {

@@ -2,6 +2,8 @@
  * Часы эфира HLS по EXT-X-PROGRAM-DATE-TIME (hls.js playingDate / FRAG_CHANGED).
  */
 
+import Hls from 'hls.js';
+
 /** @type {import('hls.js').default|null} */
 let hlsRef = null;
 /** @type {HTMLAudioElement|null} */

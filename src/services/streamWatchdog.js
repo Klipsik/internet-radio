@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { setPlaybackStatus, getPlaybackGeneration } from './playbackStatus.js';
 import { playStream } from './streamPlayback.js';
 import { ensureEqAttached } from './equalizerService.js';
+import { isAndroid } from '../utils/platform.js';
 
 const MAX_SAME_URL_RETRIES = 2;
 const RETRY_DELAY_MS = 1500;
@@ -57,6 +58,7 @@ export function patchStreamWatchdog(partial) {
  */
 async function notifyStreamIssue(station, title, body, label = 'Поток') {
   try {
+    if (await isAndroid()) return;
     const coverUrl = station?.logo || station?.cover || station?.artwork_url || null;
     await invoke('show_track_notification', {
       title: title || 'Поток оборвался',

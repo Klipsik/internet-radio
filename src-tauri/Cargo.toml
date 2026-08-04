@@ -1,6 +1,6 @@
 [package]
 name = "internet-radio"
-version = "1.5.2"
+version = "1.5.3"
 description = "Интернет радио - приложение для прослушивания радио"
 authors = ["Radio App"]
 license = ""
@@ -25,9 +25,8 @@ tokio = { version = "1", features = ["full"] }
 url = "2.5"
 async-trait = "0.1"
 urlencoding = "2.1"
-tauri-plugin-single-instance = "2"
 base64 = "0.22"
-tauri-plugin-process = "2"
+tauri-plugin-native-audio = { path = "../vendor/tauri-plugin-native-audio" }
 
 [features]
 default = []
@@ -35,3 +34,4 @@ default = []
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2.10"
 tauri-plugin-process = "2"
+tauri-plugin-single-instance = "2"

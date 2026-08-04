@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "internet-radio"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1979,6 +1979,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tauri-plugin-native-audio",
  "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
@@ -4334,6 +4335,14 @@ dependencies = [
  "serde_json",
  "tauri-utils",
  "walkdir",
+]
+
+[[package]]
+name = "tauri-plugin-native-audio"
+version = "1.0.5"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

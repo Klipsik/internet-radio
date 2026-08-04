@@ -2,11 +2,10 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <title>Интернет радио</title>
   <link rel="stylesheet" href="https://ru.volna.top/s/amgstyle.css?v=84">
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.15/dist/hls.min.js"></script>
 
   <style>
     * {
@@ -22,6 +21,35 @@
       overflow: hidden;
       user-select: none;
       -webkit-user-select: none;
+    }
+
+    body.platform-android {
+      padding-top: env(safe-area-inset-top, 0);
+      padding-bottom: env(safe-area-inset-bottom, 0);
+      padding-left: env(safe-area-inset-left, 0);
+      padding-right: env(safe-area-inset-right, 0);
+    }
+
+    body.platform-android .tab-button,
+    body.platform-android .favorite-button-icon,
+    body.platform-android .play-button,
+    body.platform-android .settings-button {
+      min-height: 44px;
+      min-width: 44px;
+    }
+
+    /* Landscape на телефоне: компактнее, без desktop min-width окна */
+    body.platform-android.layout-horizontal .container {
+      flex-direction: row;
+    }
+
+    body.platform-android.layout-horizontal .current-track-header {
+      width: min(42vw, 320px);
+      flex-shrink: 0;
+    }
+
+    body.platform-android.layout-horizontal .stations-grid {
+      grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
     }
 
     .container {

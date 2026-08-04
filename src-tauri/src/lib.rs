@@ -13,6 +13,13 @@ use std::sync::Arc;
 use tauri::Manager;
 use tokio::sync::RwLock;
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use std::sync::OnceLock;
+
+/// Путь к settings.json на mobile (резолвится в setup через Path API).
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static MOBILE_SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
+
 fn default_true() -> bool {
     true
 }
@@ -157,43 +164,37 @@ impl AppSettings {
 }
 
 fn get_settings_path() -> Option<PathBuf> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        return MOBILE_SETTINGS_PATH.get().cloned();
+    }
+
     #[cfg(target_os = "windows")]
     {
-        std::env::var("APPDATA")
+        return std::env::var("APPDATA")
             .ok()
-            .map(|p| PathBuf::from(p).join("radio-app").join("settings.json"))
+            .map(|p| PathBuf::from(p).join("radio-app").join("settings.json"));
     }
 
     #[cfg(target_os = "linux")]
     {
-        std::env::var("HOME").ok().map(|p| {
+        return std::env::var("HOME").ok().map(|p| {
             PathBuf::from(p)
                 .join(".config")
                 .join("radio-app")
                 .join("settings.json")
-        })
+        });
     }
 
     #[cfg(target_os = "macos")]
     {
-        std::env::var("HOME").ok().map(|p| {
+        return std::env::var("HOME").ok().map(|p| {
             PathBuf::from(p)
                 .join("Library")
                 .join("Application Support")
                 .join("radio-app")
                 .join("settings.json")
-        })
-    }
-
-    #[cfg(target_os = "android")]
-    {
-        // Android: используем app data dir
-        None
-    }
-
-    #[cfg(target_os = "ios")]
-    {
-        None
+        });
     }
 
     #[cfg(not(any(
@@ -206,6 +207,19 @@ fn get_settings_path() -> Option<PathBuf> {
     {
         None
     }
+}
+
+/// Инициализировать путь настроек на mobile через Tauri Path API и перезагрузить settings.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn init_mobile_settings_path(app: &tauri::AppHandle) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("Не удалось получить app_config_dir: {}", e))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать config dir: {}", e))?;
+    let path = dir.join("settings.json");
+    let _ = MOBILE_SETTINGS_PATH.set(path);
+    Ok(())
 }
 
 struct AppState {
@@ -966,6 +980,10 @@ pub fn run() {
 
     let station_service = app_state.station_service.clone();
     let settings_clone = app_state.settings.clone();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let station_service_for_setup = app_state.station_service.clone();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let settings_for_setup = app_state.settings.clone();
 
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -990,7 +1008,7 @@ pub fn run() {
     let media_proxy_base_for_setup = app_state.media_proxy_base.clone();
 
     let builder = {
-        let b = tauri::Builder::default();
+        let b = tauri::Builder::default().plugin(tauri_plugin_native_audio::init());
         #[cfg(desktop)]
         let b = b
             .plugin(tauri_plugin_process::init())
@@ -1004,7 +1022,27 @@ pub fn run() {
         b
     };
     builder
+        .manage(app_state)
         .setup(move |app| {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            {
+                init_mobile_settings_path(app.handle())?;
+                let loaded = AppSettings::load();
+                tauri::async_runtime::block_on(async {
+                    for (source_str, stations) in &loaded.cached_stations {
+                        let source = match source_str.as_str() {
+                            "amg" => RadioSource::Amg,
+                            "ru101" => RadioSource::Ru101,
+                            _ => continue,
+                        };
+                        station_service_for_setup
+                            .load_cache(source, stations.clone())
+                            .await;
+                    }
+                    *settings_for_setup.write().await = loaded;
+                });
+            }
+
             let window = app.get_webview_window("main").unwrap();
             let settings = AppSettings::load();
 
@@ -1116,7 +1154,6 @@ pub fn run() {
 
             Ok(())
         })
-        .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             fetch_stations,
             get_cached_stations,

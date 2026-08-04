@@ -1,6 +1,6 @@
 {
   "name": "internet-radio",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Интернет радио - приложение для прослушивания радио",
   "type": "module",
   "scripts": {
@@ -10,12 +10,18 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "tauri:android:dev": "tauri android dev",
+    "tauri:android:build": "tauri android build --apk",
+    "tauri:android:init": "tauri android init",
+    "android:patch-manifest": "bun scripts/patch-android-manifest.mjs",
     "clean": "rm -rf node_modules dist src-tauri/target .vite .tauri && find . -name '*.log' -type f -delete 2>/dev/null || true"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-process": "2.3",
-    "@tauri-apps/plugin-updater": "2.10"
+    "@tauri-apps/plugin-updater": "2.10",
+    "hls.js": "^1.6.16",
+    "tauri-plugin-native-audio-api": "file:vendor/tauri-plugin-native-audio/guest-js"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.0",

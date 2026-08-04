@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import Hls from 'hls.js';
 
 /**
  * Хосты/пути, где playlist/segment недоступны из webview:

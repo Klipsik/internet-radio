@@ -4,6 +4,10 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { isAndroid } from '../utils/platform.js';
+
+/** На Android layout только от ориентации экрана */
+let orientationBound = false;
 
 export const LAYOUT_VERTICAL = 'vertical';
 export const LAYOUT_HORIZONTAL = 'horizontal';
@@ -128,6 +132,7 @@ async function setWindowLogicalSize(width, height) {
  * Сохранить текущий logical size для активного layout.
  */
 export async function persistCurrentLayoutSize() {
+  if (await isAndroid()) return;
   if (shouldIgnoreResizeSave()) return;
   try {
     const size = await getLogicalInnerSize();
@@ -148,6 +153,10 @@ export async function persistCurrentLayoutSize() {
  * @param {object} [settings]
  */
 export async function applyLayout(layout, settings = null) {
+  if (await isAndroid()) {
+    applyLayoutClass(layout === LAYOUT_HORIZONTAL ? LAYOUT_HORIZONTAL : LAYOUT_VERTICAL);
+    return currentLayout;
+  }
   const next = layout === LAYOUT_HORIZONTAL ? LAYOUT_HORIZONTAL : LAYOUT_VERTICAL;
 
   // Запомнить размер текущего режима перед переключением
@@ -203,10 +212,57 @@ export async function applyLayout(layout, settings = null) {
   return next;
 }
 
+export async function toggleLayout() {
+  if (await isAndroid()) {
+    syncLayoutFromOrientation();
+    return currentLayout;
+  }
+  const next = currentLayout === LAYOUT_HORIZONTAL ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL;
+  return applyLayout(next);
+}
+
+/**
+ * Portrait → vertical, landscape → horizontal (без resize окна).
+ */
+export function syncLayoutFromOrientation() {
+  const landscape = window.matchMedia('(orientation: landscape)').matches;
+  applyLayoutClass(landscape ? LAYOUT_HORIZONTAL : LAYOUT_VERTICAL);
+  return currentLayout;
+}
+
+/**
+ * Привязать layout к повороту экрана (Android). Скрыть кнопку переключения.
+ */
+export async function bindAndroidOrientationLayout() {
+  if (!(await isAndroid())) return false;
+
+  const btn = document.getElementById('layoutToggleBtn');
+  if (btn) btn.style.display = 'none';
+
+  syncLayoutFromOrientation();
+
+  if (!orientationBound) {
+    orientationBound = true;
+    const mq = window.matchMedia('(orientation: landscape)');
+    const onChange = () => syncLayoutFromOrientation();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+    } else if (typeof mq.addListener === 'function') {
+      mq.addListener(onChange);
+    }
+    window.addEventListener('orientationchange', onChange);
+  }
+
+  return true;
+}
+
 /**
  * @param {object} settings
  */
 export async function restoreLayoutFromSettings(settings) {
+  if (await isAndroid()) {
+    return bindAndroidOrientationLayout();
+  }
   const layout = settings?.ui_layout === LAYOUT_HORIZONTAL
     ? LAYOUT_HORIZONTAL
     : LAYOUT_VERTICAL;
@@ -214,9 +270,4 @@ export async function restoreLayoutFromSettings(settings) {
   const size = resolveSizeForLayout(settings || {}, layout);
   await setWindowLogicalSize(size.width, size.height);
   return layout;
-}
-
-export async function toggleLayout() {
-  const next = currentLayout === LAYOUT_HORIZONTAL ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL;
-  return applyLayout(next);
 }

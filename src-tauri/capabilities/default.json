@@ -14,7 +14,7 @@
     "core:event:allow-listen",
     "core:event:allow-emit",
     "core:event:default",
-    "updater:default",
-    "process:allow-restart"
+    "core:path:default",
+    "native-audio:default"
   ]
 }

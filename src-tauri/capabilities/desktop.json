@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "desktop",
+  "description": "Desktop-only updater and process permissions",
+  "windows": ["main", "notification", "update-notification"],
+  "platforms": ["linux", "windows", "macOS"],
+  "permissions": [
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

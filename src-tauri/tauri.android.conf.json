@@ -1,0 +1,18 @@
+{
+  "identifier": "com.internetradio.app",
+  "bundle": {
+    "android": {
+      "minSdkVersion": 26
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Интернет радио",
+        "fullscreen": false,
+        "resizable": true
+      }
+    ]
+  }
+}
