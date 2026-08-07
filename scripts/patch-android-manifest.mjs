@@ -3,11 +3,23 @@
  * Патчи после tauri android init:
  * - AndroidManifest: orientation + media permissions
  * - app/build.gradle.kts: release signing через keystore.properties
+ * - launcher icons из src-tauri/icons/android → gen/.../res
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  cpSync,
+  rmSync,
+  mkdirSync,
+  readdirSync
+} from 'node:fs';
 import { join } from 'node:path';
 
-const androidRoot = join(import.meta.dirname, '..', 'src-tauri', 'gen', 'android');
+const projectRoot = join(import.meta.dirname, '..');
+const androidRoot = join(projectRoot, 'src-tauri', 'gen', 'android');
+const iconsAndroid = join(projectRoot, 'src-tauri', 'icons', 'android');
+const resRoot = join(androidRoot, 'app', 'src', 'main', 'res');
 const manifestPath = join(androidRoot, 'app', 'src', 'main', 'AndroidManifest.xml');
 const gradlePath = join(androidRoot, 'app', 'build.gradle.kts');
 
@@ -100,5 +112,41 @@ function patchGradleSigning() {
   console.log('build.gradle.kts signing patched:', gradlePath);
 }
 
+function copyLauncherIcons() {
+  if (!existsSync(iconsAndroid)) {
+    console.warn('icons/android не найден, пропуск копирования иконок');
+    return;
+  }
+  if (!existsSync(resRoot)) {
+    console.warn('gen android res не найден, пропуск копирования иконок');
+    return;
+  }
+
+  mkdirSync(resRoot, { recursive: true });
+
+  for (const entry of readdirSync(iconsAndroid, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const from = join(iconsAndroid, entry.name);
+    const to = join(resRoot, entry.name);
+    rmSync(to, { recursive: true, force: true });
+    cpSync(from, to, { recursive: true });
+    console.log('Copied icons:', entry.name);
+  }
+
+  // Убрать дефолтный vector-робот шаблона Android Studio
+  const defaultFg = join(resRoot, 'drawable-v24', 'ic_launcher_foreground.xml');
+  if (existsSync(defaultFg)) {
+    rmSync(defaultFg, { force: true });
+    console.log('Removed default drawable-v24/ic_launcher_foreground.xml');
+  }
+
+  const defaultBg = join(resRoot, 'drawable', 'ic_launcher_background.xml');
+  if (existsSync(defaultBg)) {
+    rmSync(defaultBg, { force: true });
+    console.log('Removed default drawable/ic_launcher_background.xml');
+  }
+}
+
 patchManifest();
 patchGradleSigning();
+copyLauncherIcons();
