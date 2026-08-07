@@ -29,12 +29,23 @@
       padding-right: env(safe-area-inset-right, 0);
       /* bottom inset на controls, не на body: иначе 100vh режет панель */
       padding-bottom: 0;
+      overflow-x: hidden;
+      overscroll-behavior-x: none;
     }
 
     body.platform-android .container {
+      width: 100%;
+      max-width: 100vw;
       height: 100dvh;
       max-height: 100dvh;
       box-sizing: border-box;
+      overflow-x: hidden;
+    }
+
+    body.platform-android .content-wrapper {
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: hidden;
     }
 
     /* Нижняя панель выше системной жестовой полоски Android */
@@ -85,43 +96,72 @@
       pointer-events: auto;
     }
 
-    /* Landscape на телефоне: компактнее, без desktop min-width окна */
-    body.platform-android.layout-horizontal .container {
-      flex-direction: row;
-    }
-
-    body.platform-android.layout-horizontal .current-track-header {
-      width: min(42vw, 320px);
-      flex-shrink: 0;
-    }
-
-    body.platform-android.layout-horizontal .stations-grid {
-      grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-    }
-
-    /* Портрет: боковые отступы и равномерные плитки на ширину экрана */
-    body.platform-android.layout-vertical .stations-grid {
+    /*
+      Портрет и landscape: одна логика сетки.
+      Колонки подстраиваются под ширину (auto-fill), плитки 100% ячейки,
+      экран не уезжает по горизонтали из-за fixed 103px.
+    */
+    body.platform-android .stations-grid {
+      display: grid !important;
       box-sizing: border-box;
       width: 100%;
       max-width: 100%;
-      padding: 16px max(18px, env(safe-area-inset-right, 0px) + 14px) 16px max(18px, env(safe-area-inset-left, 0px) + 14px);
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      min-width: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
       justify-content: stretch;
-      column-gap: 14px;
-      row-gap: 16px;
+      align-content: start;
+      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+      column-gap: 12px;
+      row-gap: 14px;
+      padding: 14px max(14px, env(safe-area-inset-right, 0px) + 10px) 14px max(14px, env(safe-area-inset-left, 0px) + 10px);
     }
 
-    body.platform-android.layout-vertical .station-icon {
-      width: 100%;
-      height: auto;
+    body.platform-android .station-icon {
+      width: 100% !important;
+      height: auto !important;
       aspect-ratio: 1 / 1;
       margin: 0 !important;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
     }
 
-    body.platform-android.layout-vertical .station-icon-logo {
-      width: 100%;
-      height: 100%;
+    body.platform-android .station-icon-logo {
+      width: 100% !important;
+      height: 100% !important;
+      max-width: 100%;
       object-fit: cover;
+      box-sizing: border-box;
+    }
+
+    /* Landscape: левая колонка игрока не шире экрана, правая сетка сжимается */
+    body.platform-android.layout-horizontal .container {
+      width: 100%;
+      max-width: 100vw;
+      overflow-x: hidden;
+      grid-template-columns: minmax(0, min(38vw, 280px)) minmax(0, 1fr) !important;
+    }
+
+    body.platform-android.layout-horizontal .current-track-header {
+      width: auto;
+      max-width: 100%;
+      min-width: 0;
+      flex-shrink: 1;
+      box-sizing: border-box;
+    }
+
+    body.platform-android.layout-horizontal .content-wrapper,
+    body.platform-android.layout-horizontal .stations-grid {
+      min-width: 0;
+    }
+
+    body.platform-android.layout-horizontal .stations-grid {
+      grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    }
+
+    body.platform-android.layout-vertical .stations-grid {
+      grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
     }
 
     .container {
