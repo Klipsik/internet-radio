@@ -126,12 +126,29 @@ function copyLauncherIcons() {
 
   for (const entry of readdirSync(iconsAndroid, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
+
+    // values/ нельзя заменять целиком: там strings.xml (app_name, main_activity_title)
+    if (entry.name === 'values') {
+      const valuesDir = join(resRoot, 'values');
+      mkdirSync(valuesDir, { recursive: true });
+      const bgFrom = join(iconsAndroid, 'values', 'ic_launcher_background.xml');
+      if (existsSync(bgFrom)) {
+        cpSync(bgFrom, join(valuesDir, 'ic_launcher_background.xml'));
+        console.log('Merged icons: values/ic_launcher_background.xml');
+      }
+      ensureStringsXml(valuesDir);
+      continue;
+    }
+
     const from = join(iconsAndroid, entry.name);
     const to = join(resRoot, entry.name);
     rmSync(to, { recursive: true, force: true });
     cpSync(from, to, { recursive: true });
     console.log('Copied icons:', entry.name);
   }
+
+  // На случай если values не было в icons/android
+  ensureStringsXml(join(resRoot, 'values'));
 
   // Убрать дефолтный vector-робот шаблона Android Studio
   const defaultFg = join(resRoot, 'drawable-v24', 'ic_launcher_foreground.xml');
@@ -145,6 +162,28 @@ function copyLauncherIcons() {
     rmSync(defaultBg, { force: true });
     console.log('Removed default drawable/ic_launcher_background.xml');
   }
+}
+
+function ensureStringsXml(valuesDir) {
+  mkdirSync(valuesDir, { recursive: true });
+  const stringsPath = join(valuesDir, 'strings.xml');
+  if (existsSync(stringsPath)) {
+    const content = readFileSync(stringsPath, 'utf8');
+    if (content.includes('app_name') && content.includes('main_activity_title')) {
+      return;
+    }
+  }
+
+  writeFileSync(
+    stringsPath,
+    `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Интернет радио</string>
+    <string name="main_activity_title">Интернет радио</string>
+</resources>
+`
+  );
+  console.log('Wrote values/strings.xml');
 }
 
 patchManifest();

@@ -741,6 +741,9 @@ async fn show_track_notification(
         }
     }
 
+    #[cfg(not(desktop))]
+    let _ = (&title, &body, &image_url, &station_name, &label, &kind, &app);
+
     #[cfg(desktop)]
     {
         let tray_icon_state = state.tray_icon.clone();
@@ -1003,8 +1006,6 @@ pub fn run() {
 
     #[cfg(desktop)]
     let tray_icon_state_for_setup = app_state.tray_icon.clone();
-    #[cfg(not(desktop))]
-    let tray_icon_state_for_setup = ();
     let media_proxy_base_for_setup = app_state.media_proxy_base.clone();
 
     let builder = {
@@ -1051,6 +1052,10 @@ pub fn run() {
                 let _ = window.set_size(tauri::LogicalSize::new(width, height));
             }
 
+            #[cfg(not(desktop))]
+            let _ = (&window, &settings);
+
+            #[cfg(desktop)]
             let app_handle = app.app_handle();
             let proxy_state = media_proxy_base_for_setup.clone();
             tauri::async_runtime::spawn(async move {
